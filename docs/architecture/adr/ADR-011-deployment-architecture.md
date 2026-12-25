@@ -1,7 +1,8 @@
 # ADR-011: Deployment Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-001`
 - **Infrastructure Classification:** Required (`Docker` / `Docker Compose`); Future (`Kubernetes` Helm / Kustomize)
 
@@ -45,9 +46,10 @@ How should Groundline package its runtimes and orchestrate dependencies across l
 ## Operational Implications
 
 - **Compose Profiles:**
-  - Default `core`: `api`, `worker-ingestion`, `postgres`, `qdrant`, `redis`, `minio`.
+  - `core`: `api`, `worker-ingestion`, `worker-eval`, `postgres`, `qdrant`, `redis`, `minio`.
   - `observability`: `otel-collector`, `prometheus`, `grafana`.
-  - `local-models`: `ollama` (optional local LLM/embeddings) + optional `reranker` sidecar.
+  - `local-models` (optional): `ollama` + `reranker-sidecar`.
+  - `opensearch` (optional): `opensearch` lexical search node.
 - **Graceful Shutdown & Health:** API and workers implement `/health/live`, `/health/ready`, and `SIGTERM` drain handlers (finishing in-flight HTTP requests / acknowledging or cleanly releasing Redis Stream messages before exit).
 - **Migrations:** Dedicated one-shot migration job (`alembic upgrade head`) runs prior to `api`/`worker` rollout rather than racing inside concurrent app replicas.
 

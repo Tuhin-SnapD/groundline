@@ -2,8 +2,8 @@
 ## Component Specification
 
 **Document ID:** RAG-COMP-001  
-**Version:** 0.1.0-draft  
-**Status:** Proposed — Awaiting Architecture Review & Approval  
+**Version:** 0.1.0  
+**Status:** Approved — Project Owner Approved (2026-12-25)  
 **Authoritative Baseline:** `docs/product/RAG-PRD-001.md` (v0.1.0)  
 **Parent Architecture:** `docs/architecture/RAG-ARCH-001.md`
 
@@ -58,7 +58,7 @@ packages/sdk-python ──► (Standalone HTTP Client; zero dependency on server
   - `IngestionService.trigger_reindex(ctx: AuthContext, cmd: ReindexCommand) -> ReindexJobResult`
   - `ObjectStoragePort` (`put_object`, `get_object_stream`, `delete_object`, `head_object`)
 - **I/O Contract:**
-  - *Input (`IngestDocumentCommand`):* `collection_id`, `source_key`, `filename`, `content_type`, `byte_stream`, `metadata: dict`, `acl_scope`, `index_config_id | None`, `idempotency_key | None`.
+  - *Input (`IngestDocumentCommand`):* `collection_id`, `source_key`, `filename`, `content_type`, `byte_stream`, `upload_metadata: dict`, `visibility`, `inherit_collection_acl`, `acl_principals`, `index_config_id | None`, `idempotency_key | None`.
   - *Output (`IngestionAcceptedResult`):* `document_id`, `version_id`, `version_number`, `job_id`, `status` (`queued` | `deduplicated`), `sha256`.
 - **Dependencies:** `packages/core`, `ObjectStoragePort`, `JobQueuePort`, PostgreSQL (`document_sources`, `documents`, `document_versions`, `ingestion_jobs`).
 - **Data Ownership:** Owns `document_sources`, `documents`, `document_versions`, `ingestion_jobs`.
@@ -73,7 +73,7 @@ packages/sdk-python ──► (Standalone HTTP Client; zero dependency on server
 
 ## 4. Processing (`packages/processing`)
 
-- **Responsibilities:** Format-specific parsing (`PDF`, `DOCX`, `TXT`, `Markdown`, `HTML`), text normalization (Unicode NFC, whitespace cleanup), structural segmentation (pages, headings, sections), chunking (`fixed`, `recursive`, `structure_aware`, `semantic`), metadata enrichment, sparse lexical tokenization, `ProcessingRun` and `Chunk` persistence.
+- **Responsibilities:** Format-specific parsing (`PDF`, `DOCX`, `TXT`, `Markdown`, `HTML`), text normalization (Unicode NFC, whitespace cleanup), structural segmentation (pages, headings, sections), chunking (`fixed`, `recursive`, `structure_aware`, `semantic`), deterministic metadata enrichment (`system > upload_metadata > extracted_metadata` merged into `Chunk.metadata`), sparse lexical tokenization, `ProcessingRun` and `Chunk` persistence.
 - **Public Interfaces:**
   - `ParserRegistry.parse(content_type: str, stream: BinaryIO) -> ParsedDocument`
   - `ChunkingEngine.chunk(doc: ParsedDocument, config: ChunkingConfig) -> list[ChunkDraft]`
@@ -108,18 +108,20 @@ packages/sdk-python ──► (Standalone HTTP Client; zero dependency on server
 
 ## 6. Retrieval (`packages/retrieval`)
 
-- **Responsibilities:** Mandatory server-side tenant + ACL filter construction, dense retrieval, sparse BM25-compatible retrieval, hybrid retrieval & RRF/configurable fusion, PostgreSQL canonical chunk hydration & active-status verification, `RetrievalRun` & `RetrievedPassage` diagnostics logging.
+- **Responsibilities:** Mandatory server-side tenant + ACL filter construction (active from Release 1), dense retrieval, sparse BM25-compatible retrieval, hybrid retrieval & RRF/configurable fusion, PostgreSQL canonical chunk hydration with authoritative `current_version_id` and ACL revalidation, `RetrievalRun` & `RetrievedPassage` diagnostics logging, and periodic index reconciliation.
 - **Public Interfaces:**
   - `RetrievalService.retrieve(ctx: AuthContext, req: RetrievalRequest) -> RetrievalResult`
-  - `VectorStorePort` (`upsert_points`, `delete_by_version`, `delete_by_document`, `query_dense`, `query_sparse`, `query_hybrid`)
+  - `VectorStorePort` (`upsert_points`, `set_payload`, `delete_by_version`, `delete_by_document`, `query_dense`, `query_sparse`, `query_hybrid`)
   - `SparseRetrieverPort` (default Qdrant sparse adapter; optional OpenSearch adapter)
   - `RetrievalFilterBuilder.build(ctx: AuthContext, user_filters: FilterSpec | None) -> MandatoryFilter`
+  - `ChunkAuthorizationRevalidator.filter_authorized(ctx: AuthContext, candidate_chunks: list[Chunk]) -> list[Chunk]`
 - **I/O Contract:**
   - *Input (`RetrievalRequest`):* `query_text`, `collection_ids`, `mode` (`dense` | `sparse` | `hybrid`), `top_n`, `top_k`, `metadata_filters`, `retrieval_config_id | None`, `include_rerank: bool`.
   - *Output (`RetrievalResult`):* `retrieval_run_id`, `passages: list[RetrievedPassageDTO]`, `reranking_run: RerankingRunDTO | None`, `diagnostics: RetrievalDiagnosticsDTO`, `degraded: bool`.
-- **Dependencies:** `packages/core`, `EmbeddingProviderPort`, `RerankerPort`, Qdrant (and optional OpenSearch), PostgreSQL (`index_configurations`, `retrieval_configurations`, `retrieval_runs`, `retrieved_passages`, `chunks` read-only via `ChunkReadPort`).
+- **Dependencies:** `packages/core`, `EmbeddingProviderPort`, `RerankerPort`, Qdrant (and optional OpenSearch), PostgreSQL (`index_configurations`, `retrieval_configurations`, `retrieval_runs`, `retrieved_passages`, `chunks`/`documents`/`collections` read-only via `ChunkReadPort`).
 - **Data Ownership:** Owns `index_configurations`, `retrieval_configurations`, `retrieval_runs`, `retrieved_passages`.
-- **Failure Behavior:** Missing `AuthContext` -> fail closed; Qdrant unavailable -> `503 Service Unavailable` with categorized error (`VECTOR_STORE_UNAVAILABLE`); metadata filter attempting to inject `tenant_id` or `acl_principals` is rejected/overwritten by `RetrievalFilterBuilder`.
+- **PostgreSQL–Qdrant Consistency Guard:** Hydration verifies against PostgreSQL SoR that each returned chunk belongs to `Document.current_version_id`, `Document.lifecycle_status == 'active'`, and `ctx.principals` satisfies the current `Document`/`Collection` ACL *before* reranking or LLM context assembly. Any stale or unauthorized candidate returned due to async Qdrant lag is dropped and flagged for reconciliation.
+- **Failure Behavior:** Missing `AuthContext` -> fail closed; Qdrant unavailable -> `503 Service Unavailable` with categorized error (`VECTOR_STORE_UNAVAILABLE`); metadata filter attempting to inject `tenant_id`, `acl_principals`, or `status` is rejected/overwritten by `RetrievalFilterBuilder`.
 - **Scaling:** Stateless async I/O in `apps/api`; Qdrant scales independently via shards/replicas.
 
 ---
@@ -141,15 +143,15 @@ packages/sdk-python ──► (Standalone HTTP Client; zero dependency on server
 
 ## 8. Generation & Citation Verification (`packages/generation`)
 
-- **Responsibilities:** Context assembly within token window budgets, untrusted-passage prompt delimiting, configurable insufficient-evidence behavior, `LLMPort` invocation, token/latency capture, `CitationExtractor`, `CitationVerifier` (verifying every citation resolves to a passage in the current `RetrievalRun` with valid `document_id`, `document_version_id`, `chunk_id`, `source_location`).
+- **Responsibilities:** Context assembly within token window budgets, untrusted-passage prompt delimiting, configurable insufficient-evidence behavior, `LLMProviderPort` invocation, token/latency capture, `CitationExtractor`, `CitationVerifier` (verifying every citation resolves to a passage in the current `RetrievalRun` with valid `document_id`, `document_version_id`, `chunk_id`, `source_location`).
 - **Public Interfaces:**
   - `GenerationService.answer(ctx: AuthContext, req: QARequest) -> QAResult`
-  - `LLMPort.generate(messages: list[ChatMessage], cfg: GenerationConfig) -> LLMResponse`
+  - `LLMProviderPort.generate(messages: list[ChatMessage], cfg: GenerationConfig) -> LLMResponse`
   - `CitationVerifier.verify(raw_answer: str, retrieval_run: RetrievalResult, policy: CitationPolicy) -> VerifiedAnswerResult`
 - **I/O Contract:**
   - *Input (`QARequest`):* `query_text`, `retrieval_request`, `prompt_template_id | None`, `generation_config`, `insufficient_evidence_policy`, `strict_citations: bool`.
   - *Output (`QAResult`):* `query_id`, `answer_id`, `retrieval_run_id`, `answer_text`, `evidence_status` (`sufficient` | `insufficient`), `citations: list[VerifiedCitationDTO]`, `citation_verification_summary`, `usage`, `latency_breakdown`.
-- **Dependencies:** `packages/core`, `RetrievalService` (via port/orchestrator), `LLMPort` (OpenAI, Anthropic, Ollama/OpenAI-compatible), PostgreSQL (`queries`, `answers`, `citations`).
+- **Dependencies:** `packages/core`, `RetrievalService` (via port/orchestrator), `LLMProviderPort` (OpenAI, Anthropic, Ollama/OpenAI-compatible), PostgreSQL (`queries`, `answers`, `citations`).
 - **Data Ownership:** Owns `queries`, `answers`, `citations`.
 - **Failure Behavior:**
   - Insufficient retrieved evidence -> skips LLM hallucination risk and returns deterministic abstention per policy.
@@ -161,14 +163,21 @@ packages/sdk-python ──► (Standalone HTTP Client; zero dependency on server
 
 ## 9. Evaluation (`packages/evaluation`)
 
-- **Responsibilities:** Managing `EvaluationDataset` and `EvaluationCase` records, executing reproducible `EvaluationRun` jobs asynchronously, computing IR metrics (`Recall@K`, `Precision@K`, `MRR`, `nDCG@K`), citation validity rates, operational latency/token aggregates, and optional LLM/NLI judge metrics (`Faithfulness`, `Answer Relevance`, `Context Relevance`, `Unsupported-Claim Rate`), plus run-to-run diffing.
+- **Responsibilities:**
+  - Managing immutable, checksummed `EvaluationDataset` versions and `EvaluationCase` records with ground-truth judgments (`expected_document_ids`, `expected_chunk_ids`, graded relevance `0..3`, `expects_abstention`).
+  - Executing reproducible `EvaluationRun` jobs asynchronously pinned to `(dataset_id, dataset_version, index_config_id, retrieval_config_id, generation_config, judge_config)`.
+  - Computing deterministic retrieval metrics (`Recall@K`, `Precision@K`, `MRR`, `nDCG@K`), deterministic citation validity (`citation_validity_rate`), and operational latency/token aggregates separately from model-judged generation metrics (`Faithfulness`, `Answer Relevance`, `Context Relevance`, `Unsupported-Claim Rate`).
+  - Baseline comparison & automated regression detection against configurable delta thresholds (`RegressionPolicy`).
+  - Recording optional human review annotations (`reviewer_id`, `verdict`, `notes`, `calibrated_score`) on `evaluation_case_results`.
+  - Enforcing **LLM-as-judge isolation**: external LLM-as-judge providers are strictly **opt-in** (`external_judge_opt_in = false` by default); default runs execute deterministic retrieval/citation metrics or local/self-hosted judge adapters with zero external data egress.
 - **Public Interfaces:**
-  - `EvaluationService.create_dataset(...) -> EvaluationDatasetDTO`
+  - `EvaluationService.create_dataset(ctx: AuthContext, cmd: CreateDatasetCommand) -> EvaluationDatasetDTO`
   - `EvaluationService.start_run(ctx: AuthContext, cmd: StartEvalRunCommand) -> EvaluationRunDTO`
-  - `EvaluationService.compare_runs(ctx: AuthContext, baseline_run_id: UUID, candidate_run_id: UUID) -> EvalComparisonDTO`
-- **Dependencies:** `packages/core`, `RetrievalService`, `GenerationService`, `LLMPort` (judge), `JobQueuePort`, PostgreSQL (`evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_case_results`).
+  - `EvaluationService.compare_runs(ctx: AuthContext, baseline_run_id: UUID, candidate_run_id: UUID, thresholds: RegressionThresholds | None) -> EvalComparisonDTO`
+  - `EvaluationService.submit_human_review(ctx: AuthContext, case_result_id: UUID, review: HumanReviewInput) -> EvaluationCaseResultDTO`
+- **Dependencies:** `packages/core`, `RetrievalService`, `GenerationService`, `LLMProviderPort` (isolated judge port respecting tenant opt-in policy), `JobQueuePort`, PostgreSQL (`evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_case_results`).
 - **Data Ownership:** Owns `evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_case_results`.
-- **Failure Behavior:** Individual case failures record per-case error diagnostics without aborting the entire `EvaluationRun`; run concludes as `completed_with_errors` if partial failures occurred.
+- **Failure Behavior:** Attempting to invoke an external LLM judge without explicit `external_judge_opt_in=true` and tenant provider allowlist fails closed (`403`/`422`). Individual case failures record per-case error diagnostics without aborting the entire `EvaluationRun`; run concludes as `completed_with_errors` if partial failures occurred.
 - **Scaling:** Executed in dedicated `worker-eval` processes scaled independently via Redis Stream lag.
 
 ---

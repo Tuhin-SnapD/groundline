@@ -1,7 +1,8 @@
 # ADR-001: Application Architecture and Service Boundaries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `RAG-COMP-001`
 - **Infrastructure Classification:** Required (`apps/api`, `workers/`)
 

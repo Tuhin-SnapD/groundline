@@ -1,7 +1,8 @@
 # ADR-003: Vector Storage and Retrieval
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-002`, `ADR-004`
 - **Infrastructure Classification:** Required (`Qdrant`)
 
@@ -50,13 +51,23 @@ Which vector storage engine and multi-tenant indexing layout should Groundline a
 ## Operational Implications
 
 - Vector dimension profiles are governed by `IndexConfiguration`: Qdrant collections are keyed or named by `(vector_profile / dimension + distance metric)` (e.g., `chunks_1536_cosine`, `chunks_3072_cosine`, `chunks_1024_cosine`) or named vector spaces so incompatible dimensions never collide (FR-03).
-- Payload indexes are explicitly created on `tenant_id` (`is_tenant=true`), `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `status`, and `acl_principals`.
+- Payload indexes are explicitly created on `tenant_id` (`is_tenant=true`), `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `collection_visibility`, `collection_acl_principals`, `visibility`, `acl_principals`, `acl_version`, and `status` (`"active"` | `"inactive"` | `"deleting"`).
 - `is_tenant=true` enables Qdrant's tenant-aware HNSW/storage locality while keeping collection count bounded.
 - Enterprise physical isolation tier (dedicated collection per tenant) can be routed transparently via `TenantStorageRouter` without changing API contracts.
 
+### PostgreSQL–Qdrant Consistency & Reconciliation
+
+PostgreSQL is authoritative; Qdrant is derived. Groundline manages cross-store consistency across all lifecycle mutations:
+1. **Document Updates:** New `DocumentVersion` points are upserted with their own `document_version_id`. `Document.current_version_id` updates in PostgreSQL *only after* 100% of Qdrant batches succeed. Superseded version points are marked `status = inactive` / deleted asynchronously, and Postgres hydration filters out any point whose `document_version_id != document.current_version_id`.
+2. **Document Deletion:** `DELETE` atomically sets `Document.lifecycle_status = deleting` in PostgreSQL (immediately hiding all chunks at hydration), synchronously attempts Qdrant `set_payload(status="deleting")` or point deletion, and enqueues an async purge job (`qdrant_delete` + `s3_delete` + Postgres cleanup).
+3. **ACL Changes:** Incrementing `acl_version` in PostgreSQL updates authoritative permissions immediately (blocking unauthorized chunks at Postgres hydration) and enqueues/executes Qdrant payload updates (`acl_principals`, `acl_version`).
+4. **Indexing Failures & Partial Writes:** Deterministic `chunk_id` (`uuid5(processing_run_id, chunk_index)`) makes retries idempotent; incomplete runs never promote `current_version_id`.
+5. **Index Reconciliation:** A periodic `IndexReconciliationWorker` compares active PostgreSQL `Embedding`/`Chunk` state against Qdrant payloads (`document_version_id`, `acl_version`, `status`) to repair missed deletes or stale ACLs.
+
 ## Security Implications
 
-- Every Qdrant search/query MUST pass a server-constructed `Filter` containing `tenant_id`, `status="active"`, and `acl_principals`.
+- Every Qdrant search/query MUST pass a server-constructed `Filter` enforcing `tenant_id == ctx.tenant_id`, `status == "active"`, `CollectionGate` (`collection_visibility == "tenant" OR collection_acl_principals IN ctx.principals`), and `DocumentGate` (`visibility == "tenant" OR acl_principals IN ctx.principals`).
+- Qdrant pre-filtering is paired with PostgreSQL authorization revalidation during chunk hydration so stale Qdrant payloads cannot leak revoked passages to reranking or LLM context assembly.
 - Qdrant network port is strictly internal (never exposed to clients); API authenticates to Qdrant via API key/TLS in production.
 
 ## Cost Implications

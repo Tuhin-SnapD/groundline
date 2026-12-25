@@ -2,8 +2,8 @@
 ## API Architecture & Contract Specification
 
 **Document ID:** RAG-API-001  
-**Version:** 0.1.0-draft  
-**Status:** Proposed — Awaiting Architecture Review & Approval  
+**Version:** 0.1.0  
+**Status:** Approved — Project Owner Approved (2026-12-25)  
 **Authoritative Baseline:** `docs/product/RAG-PRD-001.md` (v0.1.0, FR-11, FR-12)  
 **Parent Architecture:** `docs/architecture/RAG-ARCH-001.md`
 
@@ -26,7 +26,7 @@ Every `/api/v1/*` request requires authentication (fail-closed):
 - **Correlation Header (`X-Request-ID`):** Client-supplied UUID or server-generated UUIDv4 echoed in response headers and OTel traces.
 
 ### 1.3 Idempotency (`Idempotency-Key`)
-- Mutating ingestion and job-trigger endpoints (`POST /collections/{id}/documents`, `POST /indexes/reindex`, `POST /evaluations/runs`) support `Idempotency-Key: <uuid_or_token>`.
+- Mutating ingestion and job-trigger endpoints (`POST /api/v1/collections/{collection_id}/documents`, `POST /api/v1/collections/{collection_id}/reindex`, `POST /api/v1/evaluations/runs`) support `Idempotency-Key: <uuid_or_token>`.
 - Keys are scoped per `(tenant_id, endpoint, idempotency_key)` with a 24-hour TTL and payload hash check:
   - Identical payload replay returns the original response (`202`/`201`) with `Idempotency-Replayed: true`.
   - Conflicting payload with the same key returns `409 Conflict`.
@@ -97,8 +97,8 @@ All `4xx`/`5xx` errors return `application/problem+json` with deterministic `err
 | | `GET /api/v1/collections/{collection_id}/documents` | List documents in collection | `documents:read` |
 | | `GET /api/v1/documents/{document_id}` | Get document metadata + active version | `documents:read` |
 | | `GET /api/v1/documents/{document_id}/versions` | List version history | `documents:read` |
-| | `PATCH /api/v1/documents/{document_id}/permissions` | Update document-level `visibility` / `acl_principals` | `documents:admin` |
-| | `DELETE /api/v1/documents/{document_id}` | Delete document (sync hide + async purge) | `documents:delete` |
+| | `PATCH /api/v1/documents/{document_id}/permissions` | Update document-level `visibility`, `inherit_collection_acl`, `acl_principals` (Release 1 security primitive) | `documents:admin` |
+| | `DELETE /api/v1/documents/{document_id}` | Delete document (sync hide + async purge of content; retains non-content audit metadata) | `documents:delete` |
 | **Index Management** | `POST /api/v1/index-configurations` | Create immutable `IndexConfiguration` version | `indexes:write` |
 | | `GET /api/v1/index-configurations` | List index configurations | `indexes:read` |
 | | `POST /api/v1/collections/{collection_id}/reindex` | Trigger async reindex to new `IndexConfiguration` | `indexes:write` |
@@ -108,10 +108,11 @@ All `4xx`/`5xx` errors return `application/problem+json` with deterministic `err
 | **Question Answering** | `POST /api/v1/qa` | Grounded answer generation + citation verification | `qa:execute` |
 | | `GET /api/v1/answers/{answer_id}` | Inspect persisted answer & citation verification | `diagnostics:read` |
 | **Evaluation** | `POST /api/v1/evaluations/datasets` | Create versioned evaluation dataset | `eval:write` |
-| | `POST /api/v1/evaluations/datasets/{id}/cases` | Bulk upload ground-truth evaluation cases | `eval:write` |
-| | `POST /api/v1/evaluations/runs` | Start async `EvaluationRun` -> `202 Accepted` | `eval:write` |
+| | `POST /api/v1/evaluations/datasets/{id}/cases` | Bulk upload ground-truth evaluation cases (graded relevance, expected chunks/docs) | `eval:write` |
+| | `POST /api/v1/evaluations/runs` | Start async `EvaluationRun` -> `202 Accepted` (external judge requires `external_judge_opt_in=true`) | `eval:write` |
 | | `GET /api/v1/evaluations/runs/{run_id}` | Get evaluation metrics & status | `eval:read` |
-| | `GET /api/v1/evaluations/compare` | Diff two `EvaluationRun` IDs | `eval:read` |
+| | `POST /api/v1/evaluations/runs/{run_id}/cases/{case_id}/review` | Submit human review annotation for an evaluation case result | `eval:write` |
+| | `GET /api/v1/evaluations/compare` | Diff two `EvaluationRun` IDs & evaluate regression thresholds | `eval:read` |
 | **Health & Ops** | `GET /health/live` | Process liveness probe | Public (or internal) |
 | | `GET /health/ready` | Readiness check (PostgreSQL, Qdrant, Redis, S3) | Internal / Ops |
 

@@ -2,8 +2,8 @@
 ## Data Architecture & Entity Relationship Specification
 
 **Document ID:** RAG-ERD-001  
-**Version:** 0.1.0-draft  
-**Status:** Proposed — Awaiting Architecture Review & Approval  
+**Version:** 0.1.0  
+**Status:** Approved — Project Owner Approved (2026-12-25)  
 **Authoritative Baseline:** `docs/product/RAG-PRD-001.md` (v0.1.0, Section 10 Domain Entities)  
 **Parent Architecture:** `docs/architecture/RAG-ARCH-001.md`
 
@@ -14,7 +14,7 @@
 | Store | Role | Authoritative For |
 |---|---|---|
 | **PostgreSQL 16+** | System of Record (SoR) | All 25 PRD domain entities + supporting relational tables (`user_roles`, `outbox_events`, `evaluation_case_results`), canonical `Chunk` text & source locations, versioned configs, pipeline diagnostics, and `AuditEvent`s. Protected by Row-Level Security (RLS). |
-| **Qdrant** | Derived Search Index | Dense vector embeddings, sparse BM25/IDF token vectors, and minimal filterable payload (`tenant_id`, `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `status`, `acl_principals`, filterable metadata). Keyed 1:1 by `Chunk.id`. **100% rebuildable** from PostgreSQL + Object Storage. |
+| **Qdrant** | Derived Search Index | Dense vector embeddings, sparse BM25/IDF token vectors, and minimal filterable payload (`tenant_id`, `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `collection_visibility`, `collection_acl_principals`, `visibility`, `acl_principals`, `acl_version`, `status`, and `metadata.*`). Keyed 1:1 by `Chunk.id`. **100% rebuildable** from PostgreSQL + Object Storage. |
 | **S3 / MinIO** | Immutable Binary Blob Store | Raw uploaded files (`PDF`, `DOCX`, `TXT`, `MD`, `HTML`) scoped by `tenants/{tenant_id}/collections/{collection_id}/documents/{document_id}/versions/{version_id}/source/{sha256}` and large evaluation dataset exports. |
 | **Redis 7+** | Ephemeral Queue & Cache | Redis Streams job queues (`groundline:ingest`, `groundline:reindex`, `groundline:eval`, `groundline:dlq`), rate-limit counters, short-TTL auth/config cache, tenant-scoped query embedding cache. |
 
@@ -161,6 +161,7 @@ erDiagram
         string name
         string visibility
         jsonb acl_principals
+        int acl_version
         timestamptz created_at
     }
     DOCUMENT_SOURCE {
@@ -179,7 +180,10 @@ erDiagram
         uuid current_version_id FK
         string title
         string visibility
+        boolean inherit_collection_acl
         jsonb acl_principals
+        int acl_version
+        jsonb user_metadata
         string lifecycle_status
         timestamptz deleted_at
     }
@@ -192,6 +196,7 @@ erDiagram
         string mime_type
         bigint byte_size
         string object_storage_key
+        jsonb upload_metadata
         jsonb extracted_metadata
         string status
         timestamptz created_at
@@ -371,6 +376,7 @@ erDiagram
         uuid tenant_id FK
         string name
         int version
+        string dataset_checksum
         uuid collection_id FK
     }
     EVALUATION_CASE {
@@ -380,6 +386,8 @@ erDiagram
         text query_text
         jsonb expected_document_ids
         jsonb expected_chunk_ids
+        jsonb graded_relevance
+        boolean expects_abstention
         text reference_answer
     }
     EVALUATION_RUN {
@@ -389,6 +397,9 @@ erDiagram
         uuid index_config_id FK
         uuid retrieval_config_id FK
         jsonb generation_config
+        jsonb judge_config
+        boolean external_judge_opt_in
+        uuid baseline_run_id FK
         string status
         jsonb aggregate_metrics
         timestamptz completed_at
@@ -402,60 +413,108 @@ erDiagram
         uuid answer_id FK
         jsonb retrieval_metrics
         jsonb generation_metrics
+        jsonb human_review
         int total_latency_ms
     }
 ```
 
 ---
 
-## 4. Lifecycle State Machines
+## 4. Lifecycle State Machines & Metadata Semantics
 
-### 4.1 Document & DocumentVersion Lifecycle
+### 4.1 Document (`lifecycle_status`) & DocumentVersion (`status`) State Machines
+
+Groundline separates the logical `Document.lifecycle_status` (`active` | `deleting` | `deleted`) from immutable `DocumentVersion.status` (`pending` | `processing` | `indexed` | `failed` | `superseded` | `deleting` | `deleted`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> active : Document created on initial upload
+    active --> deleting : DELETE /api/v1/documents/{id} committed
+    deleting --> deleted : Qdrant points, S3 objects & Chunks purged
+```
 
 ```mermaid
 stateDiagram-v2
     [*] --> pending : Upload accepted + S3 stored
-    pending --> processing : Worker claims IngestionJob
+    pending --> processing : worker-ingestion claims IngestionJob
     processing --> indexed : Chunks persisted + Qdrant upserted
     processing --> failed : Permanent error or max retries exceeded
     failed --> pending : Manual/API retry
     indexed --> superseded : Newer DocumentVersion reaches indexed
-    indexed --> deleting : DELETE document requested
-    superseded --> deleting : Version purge / Document DELETE
-    deleting --> deleted : Qdrant points + S3 objects purged
+    indexed --> deleting : Document DELETE or version purge
+    superseded --> deleting : Document DELETE or version purge
+    deleting --> deleted : Qdrant points + S3 objects + Chunks purged
 ```
 
 **Lifecycle Invariants:**
-- A `Document.current_version_id` updates **only** when the new `DocumentVersion` reaches `indexed`. Until then, queries continue hitting the previous active version with zero search downtime.
-- `Document` deletion sets `lifecycle_status = deleting` synchronously (immediately filtered out by Postgres hydration and Qdrant status update), then asynchronously purges Qdrant points and S3 objects before marking `deleted`.
+- Newly created `Document` rows initialize with `lifecycle_status = 'active'` and `current_version_id = NULL` until the first `DocumentVersion` reaches `indexed`.
+- `Document.current_version_id` updates **only** when the new `DocumentVersion` reaches `indexed`. Queries require `Document.lifecycle_status == 'active' AND chunk.document_version_id == Document.current_version_id`.
+- `Document` deletion sets `lifecycle_status = 'deleting'` synchronously in PostgreSQL (immediately blocked by hydration revalidation), attempts synchronous Qdrant payload update (`status = "deleting"`), and transitions to `'deleted'` **only after** async purge of Qdrant, S3, and `chunks` completes.
 
 ### 4.2 Chunk & Index Lifecycle
 
 - **Chunk Identity:** Every `Chunk` gets a deterministic UUID (`uuid5(NAMESPACE, f"{processing_run_id}:{chunk_index}")`) and stores `content_hash = sha256(normalized_text)` + `source_location` (`page_start`, `page_end`, `section_path`, `char_start`, `char_end`).
 - **Index Configuration Immutability:** `IndexConfiguration` records are immutable once referenced by a `ProcessingRun`. Changing chunk size, chunking strategy, or embedding model creates a **new** `IndexConfiguration` (`version + 1`), triggers an async reindex into the target Qdrant `vector_namespace`, and promotes `Collection.active_index_config_id` atomically once reindexing finishes (FR-02, FR-03).
 
+### 4.3 Metadata Ownership, Precedence, Merging & Inheritance
+
+| Layer | Owner | Fields / Examples | Mutability & Precedence |
+|---|---|---|---|
+| **1. System / Reserved** | Groundline Kernel | `tenant_id`, `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `source_location`, `status`, `acl_principals` | **Highest precedence**; client-supplied keys colliding with reserved names are rejected (`400`). |
+| **2. Upload Metadata** | `Document` (`user_metadata`) & `DocumentVersion` (`upload_metadata`) | `department`, `region`, `classification`, custom tags | **Overrides extracted metadata**; `Document.user_metadata` inherits to new versions unless overridden by `upload_metadata` on upload. |
+| **3. Extracted Metadata** | `DocumentVersion` (`extracted_metadata`) | Parser-derived `title`, `author`, `page_count`, `language`, `mime_type`, `source_created_at` | **Lowest precedence**; immutable per `DocumentVersion`. |
+| **4. Materialized Chunk Metadata** | `Chunk` (`metadata`) | Deterministic merge: `extracted_metadata` <- `upload_metadata` <- system attributes | Inherited by every `Chunk` in the `ProcessingRun` and indexed in Qdrant under `metadata.*`. |
+
 ---
 
 ## 5. Multi-Tenant Row-Level Security (RLS) Design
 
-Every tenant-scoped table enforces PostgreSQL RLS:
+PostgreSQL RLS requires **at least one `PERMISSIVE` policy** to allow matching rows (if only `RESTRICTIVE` policies exist, PostgreSQL evaluates the permissive set as empty/`FALSE` and denies all access). Groundline pairs a `PERMISSIVE` tenant-isolation policy with optional `RESTRICTIVE` security policies on a non-privileged runtime role (`groundline_app` with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) strictly separated from the schema-owning `groundline_migrator` role:
 
 ```sql
+-- Complete executable RLS pattern (documentation specification; executed by groundline_migrator)
+-- CREATE ROLE groundline_migrator NOINHERIT LOGIN PASSWORD '...';
+-- CREATE ROLE groundline_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT LOGIN PASSWORD '...';
+
+GRANT USAGE ON SCHEMA public TO groundline_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO groundline_app;
+REVOKE UPDATE, DELETE ON audit_events FROM groundline_app;
+GRANT SELECT, INSERT ON audit_events TO groundline_app;
+
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY tenant_isolation_documents ON documents
+-- 1. Permissive tenant-isolation policy (fail-closed when app.current_tenant_id is unset/empty)
+CREATE POLICY documents_tenant_permissive ON documents
+    AS PERMISSIVE
+    FOR ALL
+    TO groundline_app
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+-- 2. Restrictive guardrail hiding deleted documents from normal runtime reads unless explicitly opted in for purge/audit
+CREATE POLICY documents_exclude_deleted_restrictive ON documents
+    AS RESTRICTIVE
+    FOR SELECT
+    TO groundline_app
+    USING (
+        lifecycle_status <> 'deleted'
+        OR NULLIF(current_setting('app.include_deleted', true), '')::boolean IS TRUE
+    );
 ```
 
-- **Fail-Closed Behavior:** If `app.current_tenant_id` is unset or empty, `NULLIF(..., '')` yields `NULL`, causing `tenant_id = NULL` to evaluate false across all operations—zero rows returned, zero rows writable.
+- **Transaction-Scoped `SET LOCAL` & Pool Isolation:** All API requests and worker jobs execute `SET LOCAL app.current_tenant_id = '<uuid>';` inside an explicit transaction. It resets automatically at `COMMIT`/`ROLLBACK` and supports PgBouncer `transaction` pooling without cross-request bleed.
+- **Superuser Limitation:** PostgreSQL superusers and `BYPASSRLS` roles bypass all RLS policies regardless of `FORCE ROW LEVEL SECURITY`; runtime connection strings must never use superuser or `BYPASSRLS` credentials.
+- **Fail-Closed Behavior:** If `app.current_tenant_id` is unset or empty, `NULLIF(..., '')` yields `NULL`, causing `tenant_id = NULL` to evaluate `UNKNOWN` (false)—zero rows read, zero rows writable.
 - **Indexing Support:** All tenant-scoped tables carry composite indexes prefixed with `tenant_id` (e.g., `(tenant_id, collection_id, lifecycle_status)`, `(tenant_id, document_version_id, chunk_index)`).
 
 ---
 
 ## 6. Retention & Deletion Policy Notes
 
-- **Operational Runs (`RetrievalRun`, `Answer`, `Citation`):** Retain diagnostic records with configurable tenant TTL (e.g., 90 days default).
-- **Document Deletion Cascade (Open Question #4):** Deletion removes `Qdrant` points, `S3` raw objects, and `Chunk` text. Whether historical `RetrievedPassage` / `Citation` records retain chunk IDs with redacted text or purge completely awaits Project Owner privacy policy confirmation.
-- **Audit Events:** Append-only (`INSERT` only for app role; no `UPDATE`/`DELETE` grants) for compliance traceability (FR-08, NFR-03).
+- **Operational Runs (`RetrievalRun`, `Answer`, `Citation`):** Retain diagnostic records with configurable tenant TTL (e.g., `90 days` proposed default).
+- **Document Deletion Cascade & Audit Retention (Approved Policy — 2026-12-25):**
+  - **Active Content Purge:** `DELETE` purges raw S3 objects, Qdrant points, `chunks` rows, and redacts/purges cached passage text snippets and `Citation` snippet excerpts referencing deleted documents, plus purges or invalidates `EvaluationCase` references/cached outputs linked to deleted documents.
+  - **Audit Metadata Retention & Access Control:** `audit_events` retains non-content deletion records (`document_id` or optional `HMAC-SHA256(tenant_salt, document_id)` pseudonymized ID, `actor_id`, `action=document.deleted`, `timestamp`, `trace_id`) for a configurable retention window (**approved default: `365 days`**, configurable `90–2555 days` per compliance tier). Access is restricted strictly via RBAC (`audit:read`: `tenant_admin`, `auditor` only) and PostgreSQL RLS.
+  - **Temporary Outage Behavior:** If PostgreSQL is unavailable, `DELETE` fails closed (`503`). Once PostgreSQL commits `lifecycle_status = 'deleting'`, Postgres hydration blocks the document immediately; if Qdrant or S3 is temporarily unavailable, `worker-ingestion` retries deletion via `outbox_events` / `XAUTOCLAIM` and `IndexReconciliationWorker` sweeps orphans, transitioning `Document.lifecycle_status` to `'deleted'` **only after** both Qdrant and S3 confirm removal/404.
+- **Audit Events:** Append-only (`INSERT` and `SELECT` only for `groundline_app`; `UPDATE`/`DELETE` revoked) for compliance traceability (FR-08, NFR-03).

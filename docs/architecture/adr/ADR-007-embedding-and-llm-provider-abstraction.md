@@ -1,7 +1,8 @@
 # ADR-007: Embedding and LLM Provider Abstraction
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `RAG-COMP-001`
 - **Infrastructure Classification:** Required (`EmbeddingProviderPort` & `LLMProviderPort` adapters); Optional local runtime (`Ollama` / OpenAI-compatible)
 
@@ -40,7 +41,7 @@ How should Groundline abstract external and local embedding/LLM providers so cal
 | Option | Pros | Cons |
 |---|---|---|
 | **A: Domain Ports + Focused Adapters** | Full control over error categorization (`rate_limit`, `timeout`, `auth`, `invalid_request`), dimension validation, OpenTelemetry spans, and zero-dependency core tests via fake/mock adapters | Requires maintaining thin adapter classes per provider family (OpenAI, Anthropic, Ollama/OpenAI-compatible) |
-| **B: Direct `LiteLLM` Coupling** | Broad model coverage immediately | Heavy transitive dependency tree, opaque exception normalization, harder to enforce strict Groundline `IndexConfiguration` dimension contracts; note: a `LiteLLMAdapter` can still implement `LLMPort` optionally! |
+| **B: Direct `LiteLLM` Coupling** | Broad model coverage immediately | Heavy transitive dependency tree, opaque exception normalization, harder to enforce strict Groundline `IndexConfiguration` dimension contracts; note: a `LiteLLMAdapter` can still implement `LLMProviderPort` optionally! |
 | **C: OpenAI-only** | Minimal code initially | Violates PRD Principle 4 & FR-06 (Anthropic / local providers explicitly listed) |
 
 ## Operational Implications

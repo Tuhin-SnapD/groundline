@@ -1,7 +1,8 @@
 # ADR-008: Reranking Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-004`
 - **Infrastructure Classification:** Optional (`API Reranker Adapters` or `Local Cross-Encoder Inference Sidecar`)
 
@@ -49,7 +50,7 @@ How should Groundline execute cross-encoder / neural reranking so that it suppor
 ## Operational Implications
 
 - `RetrievalConfiguration` defines `rerank_enabled`, `rerank_provider`, `rerank_model`, `initial_top_n` (e.g., 50), `final_top_k` (e.g., 10), `timeout_ms`, and `fallback_policy`.
-- Self-hosted reranker containers scale independently on dedicated CPU/GPU nodes in Kubernetes; local Docker Compose places it behind an optional profile (`--profile reranker`).
+- Self-hosted reranker containers (`reranker-sidecar`) scale independently on dedicated CPU/GPU nodes in Kubernetes; local Docker Compose places it behind the optional `local-models` profile (`--profile local-models`).
 - Every invocation writes a `RerankingRun` record capturing `model`, `candidate_count`, `returned_count`, per-passage `rerank_score`, `latency_ms`, and `degraded` boolean.
 
 ## Security Implications

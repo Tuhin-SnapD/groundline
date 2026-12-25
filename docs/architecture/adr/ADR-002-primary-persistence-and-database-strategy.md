@@ -1,7 +1,8 @@
 # ADR-002: Primary Persistence and Database Strategy
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `RAG-ERD-001`
 - **Infrastructure Classification:** Required (`PostgreSQL 16+`)
 
@@ -45,14 +46,23 @@ Which primary relational database strategy should serve as Groundline's System o
 ## Operational Implications
 
 - PostgreSQL runs via `asyncpg` + SQLAlchemy 2.0 async with Alembic migrations.
-- Connection pools are sized separately for `api` pods and `worker` pods; PgBouncer can be introduced seamlessly in production.
-- Every tenant-scoped table enables PostgreSQL RLS (`SET LOCAL app.current_tenant_id`).
-- Because PostgreSQL holds canonical `Chunk` text and metadata, Qdrant indexes can be completely rebuilt from PostgreSQL + Object Storage during model migrations (FR-03).
+- **Role & Migration Separation:**
+  - `groundline_migrator` owns tables/schemas and executes Alembic DDL migrations exclusively in migration jobs (never used by runtime API or worker pools).
+  - `groundline_app` is the runtime role used by `apps/api` and `workers/` with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, minimal `SELECT/INSERT/UPDATE/DELETE` privileges on domain tables, and `INSERT/SELECT` only on `audit_events` (append-only).
+- **Transaction-Scoped Context & Connection Pool Isolation:**
+  - Runtime queries execute inside explicit transactions starting with `SET LOCAL app.current_tenant_id = '<uuid>';` (and `SET LOCAL ROLE groundline_app;` if pooled through a proxy). Because `SET LOCAL` is strictly transaction-scoped, PostgreSQL automatically clears the setting at `COMMIT` or `ROLLBACK`.
+  - SQLAlchemy connection pools enforce `pool_reset_on_return='rollback'` and are fully compatible with PgBouncer `transaction` pooling mode (which forbids session-level `SET` but cleanly isolates `SET LOCAL`).
+- **PostgreSQL–Qdrant Consistency Model:**
+  - PostgreSQL is the strict System of Record (SoR); Qdrant is an eventually consistent derived search index.
+  - Because PostgreSQL holds canonical `Chunk` text, `Document.current_version_id`, `Document.lifecycle_status`, and `acl_principals`/`acl_version`, retrieval always hydrates and revalidates chunks against PostgreSQL *before* reranking or LLM context assembly. Therefore, Qdrant indexing lag or partial writes cannot expose deleted, superseded, or unauthorized passages.
+  - During model migrations (FR-03), Qdrant indexes can be completely rebuilt from PostgreSQL + Object Storage.
 
 ## Security Implications
 
-- PostgreSQL RLS provides a mandatory database-level guardrail against cross-tenant data leakage even if an application query misses a `WHERE tenant_id = ?` predicate.
-- Application DB role runs without `BYPASSRLS` privilege; administrative/migration roles are isolated.
+- **Permissive + Restrictive RLS, `FORCE ROW LEVEL SECURITY` & Superuser Limitations:**
+  - PostgreSQL RLS requires a `PERMISSIVE` policy (`AS PERMISSIVE`) to permit matching tenant rows (`tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`); optional `RESTRICTIVE` policies (`AS RESTRICTIVE`) further constrain non-deleted visibility (e.g., `lifecycle_status <> 'deleted'`). Defining only `RESTRICTIVE` policies without a `PERMISSIVE` policy denies 100% of rows.
+  - Every tenant-scoped table enables `ENABLE ROW LEVEL SECURITY` **and** `FORCE ROW LEVEL SECURITY` so even table-owner queries cannot accidentally bypass policies—**however**, PostgreSQL superusers and any role granted `BYPASSRLS` still bypass all RLS policies regardless of `FORCE ROW LEVEL SECURITY`. Therefore, runtime connection strings must strictly forbid superuser and `BYPASSRLS` credentials.
+  - Cross-tenant and connection-pool isolation is verified by automated tests executing as `groundline_app` (see `ADR-009` and `RAG-SEC-001`).
 
 ## Cost Implications
 

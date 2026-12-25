@@ -1,7 +1,8 @@
 # ADR-006: Object Storage
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-002`
 - **Infrastructure Classification:** Required (`MinIO` local / `S3-compatible` production)
 

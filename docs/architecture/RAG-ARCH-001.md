@@ -2,8 +2,8 @@
 ## System Architecture Specification
 
 **Document ID:** RAG-ARCH-001  
-**Version:** 0.1.0-draft  
-**Status:** Proposed — Awaiting Architecture Review & Approval  
+**Version:** 0.1.0  
+**Status:** Approved — Project Owner Approved (2026-12-25)  
 **Authoritative Requirements Baseline:** `docs/product/RAG-PRD-001.md` (v0.1.0, Approved)  
 **Repository:** `groundline`  
 **Related Specifications:**
@@ -11,7 +11,7 @@
 - `docs/architecture/RAG-ERD-001.md` (Data Architecture & Entity Relationships)
 - `docs/architecture/RAG-API-001.md` (API Architecture)
 - `docs/architecture/RAG-SEC-001.md` (Security Architecture)
-- `docs/architecture/adr/ADR-001` through `ADR-011` (Architecture Decision Records — Status: Proposed)
+- `docs/architecture/adr/ADR-001` through `ADR-011` (Architecture Decision Records — Status: Accepted)
 
 ---
 
@@ -27,7 +27,7 @@ Groundline is an API-first, multi-tenant Enterprise RAG and Knowledge Intelligen
    - **Optional / Future Infrastructure:** OpenSearch (pluggable enterprise BM25 adapter if rich lexical DSL/analyzers are required), Apache Kafka in KRaft mode (pluggable event-streaming broker if extreme ingestion throughput or multi-consumer event fan-out justifies the cluster), and dedicated GPU/CPU reranker inference sidecars (e.g., ONNX/TEI cross-encoders).
 4. **Security by design & fail-closed isolation:** Tenant context and principal permissions are resolved on every request, enforced at the API boundary, backed by PostgreSQL Row-Level Security (RLS), and injected server-side as mandatory pre-filters into Qdrant prior to ranking and LLM context assembly.
 
-> **Governance Note:** All architectural choices in this document and its accompanying ADRs are **Proposed**. No implementation, scaffolding, migrations, or infrastructure provisioning is authorized until `RAG-ARCH-001` and its associated specifications pass Project Owner approval.
+> **Governance Note:** `RAG-ARCH-001` and `ADR-001` through `ADR-011` are **Approved / Accepted** by the Project Owner (`2026-12-25`). Repository scaffolding and Milestone 1 implementation proceed through the Bootstrap Specification (`RAG-BOOT-001`) and environment verification gate.
 
 ---
 
@@ -52,15 +52,15 @@ Groundline is an API-first, multi-tenant Enterprise RAG and Knowledge Intelligen
 
 | PRD ID | Requirement Summary | Primary Architectural Components | Backing Infrastructure | Supporting ADRs |
 |---|---|---|---|---|
-| **FR-01** | Multi-format ingestion (PDF, DOCX, TXT, MD, HTML), fingerprinting, dedup, versioning, async status, delete/reindex | `IngestionService`, `FormatValidator`, `DeduplicationGuard`, `IngestionWorker` | PostgreSQL, Object Storage (MinIO/S3), Redis Streams | ADR-001, ADR-002, ADR-005, ADR-006 |
+| **FR-01** | Multi-format ingestion (PDF, DOCX, TXT, MD, HTML), fingerprinting, dedup, versioning, async status, delete/reindex | `IngestionService`, `FormatValidator`, `DeduplicationGuard`, `worker-ingestion` | PostgreSQL, Object Storage (MinIO/S3), Redis Streams | ADR-001, ADR-002, ADR-005, ADR-006 |
 | **FR-02** | Configurable parsing, normalization, chunking (fixed, recursive, structure-aware, semantic), versioned configs | `ParserRegistry`, `TextNormalizer`, `ChunkingEngine`, `ProcessingPipeline` | PostgreSQL, Object Storage, Embedding Providers | ADR-001, ADR-002, ADR-007 |
-| **FR-03** | Pluggable embedding providers, dimension validation, batching, retries, model versioning, reindexing | `EmbeddingPort`, `ProviderRegistry`, `BatchEmbedder`, `ReindexOrchestrator` | External/Local Embedding APIs, PostgreSQL, Qdrant | ADR-003, ADR-007 |
+| **FR-03** | Pluggable embedding providers, dimension validation, batching, retries, model versioning, reindexing | `EmbeddingProviderPort`, `ProviderRegistry`, `BatchEmbedder`, `ReindexOrchestrator` | External/Local Embedding APIs, PostgreSQL, Qdrant | ADR-003, ADR-007 |
 | **FR-04** | Dense, sparse (BM25-compatible), and hybrid retrieval (RRF / configurable fusion) with tenant/collection/doc/metadata/ACL filters | `RetrievalEngine`, `DenseRetriever`, `SparseRetriever`, `HybridFusionEngine` | Qdrant (dense + sparse/IDF + RRF); optional OpenSearch adapter | ADR-003, ADR-004 |
 | **FR-05** | Provider-independent reranking of initial candidates to top-K with scores, latency, and metadata preservation | `RerankerPort`, `RerankingPipeline`, `CrossEncoderAdapter`, `APIRerankerAdapter` | External Rerank APIs or Local Cross-Encoder Service | ADR-008 |
-| **FR-06** | Grounded LLM generation, context assembly, prompt templates, window management, insufficient-evidence behavior, token/latency tracking | `GenerationService`, `ContextAssembler`, `PromptTemplateRegistry`, `LLMPort` | External/Local LLM Providers, PostgreSQL | ADR-007 |
+| **FR-06** | Grounded LLM generation, context assembly, prompt templates, window management, insufficient-evidence behavior, token/latency tracking | `GenerationService`, `ContextAssembler`, `PromptTemplateRegistry`, `LLMProviderPort` | External/Local LLM Providers, PostgreSQL | ADR-007 |
 | **FR-07** | Citation verification against retrieved passages (doc ID, version, chunk ID, source location), invalid/missing detection | `CitationExtractor`, `CitationVerifier`, `PassageRegistry` | PostgreSQL (`RetrievalRun`, `RetrievedPassage`, `Citation`) | ADR-001, ADR-002 |
 | **FR-08** | Multi-tenancy, org/tenant scoping, API auth, RBAC, audit events, isolation, fail-closed authorization | `AuthMiddleware`, `RBACEvaluator`, `TenantContextManager`, `AuditLogger` | PostgreSQL (RLS + tables), Redis (auth/rate cache), Qdrant (payload filters) | ADR-002, ADR-003, ADR-009 |
-| **FR-09** | Reproducible evaluation: retrieval (Recall@K, Precision@K, MRR, nDCG@K), generation (faithfulness, relevance, citation validity, unsupported claims), operational metrics | `EvaluationEngine`, `RetrievalEvaluator`, `GenerationEvaluator`, `EvaluationWorker` | PostgreSQL, Redis Streams, LLM/NLI Judge Providers | ADR-001, ADR-002, ADR-005, ADR-007 |
+| **FR-09** | Reproducible evaluation: retrieval (Recall@K, Precision@K, MRR, nDCG@K), generation (faithfulness, relevance, citation validity, unsupported claims), operational metrics | `EvaluationEngine`, `RetrievalEvaluator`, `GenerationEvaluator`, `worker-eval` | PostgreSQL, Redis Streams, LLM/NLI Judge Providers | ADR-001, ADR-002, ADR-005, ADR-007 |
 | **FR-10** | Structured logs, distributed tracing, correlation IDs, pipeline traces, retrieval diagnostics, provider latency, error categorization | `TelemetrySetup`, `StructuredLogger`, `RetrievalDiagnosticsStore` | OpenTelemetry Collector, Prometheus, Grafana, PostgreSQL | ADR-010 |
 | **FR-11** | Versioned REST APIs (`/api/v1/*`) across tenants, collections, docs, indexing, search, retrieve, QA, eval, health | `APIRouterV1`, `ProblemDetailsHandler`, `IdempotencyMiddleware` | FastAPI (`apps/api`), Redis, PostgreSQL | ADR-001 |
 | **FR-12** | Type-safe Python SDK (`packages/sdk-python`) with retries/auth; future MCP server compatibility | `GroundlineClient` (sync/async), future `MCPAdapter` | REST API (`/api/v1`) | ADR-001 |
@@ -87,7 +87,7 @@ Every technology candidate from `RAG-PRD-001` Section 8 was evaluated against fu
 | **Async Messaging / Queue** | Redis Streams vs. Apache Kafka (KRaft) vs. RabbitMQ vs. Celery | **Redis Streams** (`XREADGROUP`/`XACK`/`XAUTOCLAIM` + Postgres job table) | **Required** (Redis) / **Future** (Kafka) | Kafka is **not justified** for initial releases: document ingestion/evaluation are work-queue jobs, not multi-subscriber event streams, and Kafka adds heavy JVM/broker overhead. Redis Streams reuses the already-required Redis instance with Postgres durability; `JobQueuePort` enables future Kafka adoption (ADR-005). |
 | **Caching** | Redis vs. In-memory only | **Redis 7+** (selective, tenant-safe caching & rate limiting) | **Required** | Used for rate-limit buckets, short-TTL auth/API-key metadata, config metadata, and tenant-scoped query embedding cache. Raw passages and generated answers are **never** cached cross-request (ADR-005, RAG-SEC-001). |
 | **Object Storage** | S3-compatible (MinIO / AWS S3) vs. PostgreSQL BYTEA vs. local FS | **S3-compatible Object Storage** (MinIO locally; S3/GCS in prod) | **Required** | Prevents Postgres bloat on multi-MB PDFs/DOCXs, enables stateless horizontally scaled API/worker pods, supports immutable versioned keys (ADR-006). |
-| **Embeddings & LLMs** | Direct SDKs vs. Unified Provider Ports | **Provider-independent `EmbeddingPort` & `LLMPort`** (OpenAI, Anthropic, Ollama/OpenAI-compatible) | **Required** | Prevents vendor lock-in; enforces dimension/model version compatibility checks before indexing or retrieval (ADR-007). |
+| **Embeddings & LLMs** | Direct SDKs vs. Unified Provider Ports | **Provider-independent `EmbeddingProviderPort` & `LLMProviderPort`** (OpenAI, Anthropic, Ollama/OpenAI-compatible) | **Required** | Prevents vendor lock-in; enforces dimension/model version compatibility checks before indexing or retrieval (ADR-007). |
 | **Reranking** | API rerankers vs. self-hosted cross-encoders | **Provider-independent `RerankerPort`** (API adapters + optional self-hosted cross-encoder sidecar) | **Optional** (feature-flagged per pipeline; API or local) | Enables Release 2 reranking without mandatory GPU nodes locally while supporting isolated GPU scaling in production (ADR-008). |
 | **Observability** | OpenTelemetry + Prometheus + Grafana vs. proprietary APM | **OpenTelemetry (OTLP) + OTel Collector + Prometheus + Grafana** + Postgres diagnostics | **Required** | Vendor-neutral telemetry standard, FastAPI OTel integration, unified trace/metric correlation plus persistent domain-level retrieval/citation traces (ADR-010). |
 | **Deployment** | Docker Compose + Kubernetes vs. bare-metal | **Docker Compose** (local/dev) & **Kubernetes** (production) | **Required** (Compose) / **Future** (K8s) | Satisfies NFR-06 portability and NFR-04 per-workload scaling (ADR-011). |
@@ -184,10 +184,10 @@ flowchart LR
 | **Embeddings** | `packages/embeddings` | `EmbeddingProviderPort`, provider adapters, dimension/model validation, batching, retry/backoff, token accounting | None (stateless provider gateway + Redis optional query embedding cache) |
 | **Retrieval** | `packages/retrieval` | `VectorStorePort`, `SparseRetrieverPort`, Qdrant adapter (dense, sparse BM25/IDF, RRF), optional OpenSearch adapter, mandatory tenant/ACL filter builder, `RetrievalRun` logging | Qdrant, PostgreSQL (`index_configurations`, `retrieval_configurations`, `retrieval_runs`, `retrieved_passages`) |
 | **Reranking** | `packages/reranking` | `RerankerPort`, API & cross-encoder adapters, candidate truncation, latency/score capture, graceful fallback | PostgreSQL (`reranking_runs`) |
-| **Generation** | `packages/generation` | `LLMPort`, prompt templates, context-window budget manager, insufficient-evidence policies, `CitationExtractor`, `CitationVerifier`, `Answer`/`Citation` persistence | PostgreSQL (`queries`, `answers`, `citations`) |
-| **Evaluation** | `packages/evaluation` | `EvaluationDataset`/`Case`/`Run` lifecycle, deterministic IR metrics (Recall@K, Precision@K, MRR, nDCG@K), generation/citation metrics, regression comparison | PostgreSQL (`evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_results`) |
+| **Generation** | `packages/generation` | `LLMProviderPort`, prompt templates, context-window budget manager, insufficient-evidence policies, `CitationExtractor`, `CitationVerifier`, `Answer`/`Citation` persistence | PostgreSQL (`queries`, `answers`, `citations`) |
+| **Evaluation** | `packages/evaluation` | `EvaluationDataset`/`Case`/`Run` lifecycle, deterministic IR metrics (Recall@K, Precision@K, MRR, nDCG@K), generation/citation metrics, regression comparison | PostgreSQL (`evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_case_results`) |
 | **Python SDK** | `packages/sdk-python` | Typed sync/async HTTP client (`httpx` + Pydantic v2), auth headers, retries, structured errors | None (HTTP client over `/api/v1`) |
-| **Workers** | `workers/` | Consumer-group worker loops (`ingestion`, `reindexing`, `evaluation`), `XAUTOCLAIM` stale-job recovery, DLQ routing, graceful SIGTERM drain | Redis Streams, invokes domain services |
+| **Workers** | `workers/` | Consumer-group workers: `worker-ingestion` (ingestion, processing, indexing, reindexing, ACL sync, reconciliation) and `worker-eval` (evaluation runs), `XAUTOCLAIM` recovery, DLQ routing, graceful SIGTERM drain | Redis Streams, invokes domain services |
 
 ---
 
@@ -206,7 +206,7 @@ flowchart LR
    - Downloads raw bytes from S3/MinIO, invokes format-specific parser (PDF/DOCX/TXT/MD/HTML), extracts structural spans (page numbers, headings, sections, byte/char offsets) and metadata.
    - Normalizes text and executes the configured chunking strategy (`fixed`, `recursive`, `structure_aware`, or `semantic`), stamping every `Chunk` with deterministic UUIDs, `chunk_index`, `source_location` JSON, `content_hash`, and `token_count`.
    - Persists `Chunk` rows into PostgreSQL, then calls `BatchEmbedder` (validating `embedding_model` + `dimensions` against `IndexConfiguration`) and generates sparse BM25/IDF representations.
-   - Upserts points into Qdrant (named dense + sparse vectors + payload containing `tenant_id`, `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `acl_scope`, `status = active`, and custom metadata).
+   - Upserts points into Qdrant (named dense + sparse vectors + canonical payload containing `tenant_id`, `collection_id`, `document_id`, `document_version_id`, `index_config_id`, `collection_visibility`, `collection_acl_principals`, `visibility`, `acl_principals`, `acl_version`, `status = "active"`, and merged `metadata.*` per `RAG-ERD-001` §4.3).
    - Marks `ProcessingRun = succeeded`, `DocumentVersion = indexed`, updates `Document.current_version_id`, supersedes prior version points in Qdrant (status flip or deletion after new version is live so searches never see a gap!), and acknowledges the Redis Stream message (`XACK`).
 
 ```mermaid
@@ -248,13 +248,13 @@ sequenceDiagram
 
 ### 6.2 Retrieval & Reranking Pipeline (FR-04, FR-05)
 
-1. **Authorization & Filter Construction:** `AuthContext` resolves `tenant_id`, `roles`, and `effective_principals`. `RetrievalFilterBuilder` constructs an immutable server-side filter requiring `tenant_id == auth.tenant_id`, `status == "indexed_active"`, `collection_id` within authorized collections, and `acl_principals` intersection (`visibility == "tenant"` OR `allowed_principals intersects auth.principals`). User-supplied metadata filters are `AND`-combined inside a nested clause and **cannot** override security predicates.
+1. **Authorization & Filter Construction:** `AuthContext` resolves `tenant_id`, `roles`, and `principals`. `RetrievalFilterBuilder` constructs an immutable server-side filter requiring `tenant_id == auth.tenant_id`, `status == "active"`, `collection_id` within authorized collections, `CollectionGate` (`collection_visibility == "tenant"` OR `collection_acl_principals IN auth.principals`), and `DocumentGate` (`visibility == "tenant"` OR `acl_principals IN auth.principals`). User-supplied `filters.metadata` are isolated under `metadata.*`, `AND`-combined inside a nested clause, and **cannot** override security predicates.
 2. **Candidate Retrieval (Dense / Sparse / Hybrid):**
    - **Dense mode:** Query embedded via `IndexConfiguration.embedding_model` -> Qdrant vector query with pre-filter (`top_n` candidates).
    - **Sparse mode:** Query tokenized into sparse BM25/IDF vector -> Qdrant sparse query (with tenant-scoped IDF where configured) and pre-filter (`top_n` candidates).
    - **Hybrid mode:** Qdrant `query_points` executes dense and sparse `prefetch` sub-requests—each carrying the **exact same mandatory tenant/ACL pre-filter**—and fuses ranks via Reciprocal Rank Fusion (`RRF`, configurable `k` parameter) or configurable weighted fusion.
-3. **Hydration & Reranking:**
-   - Canonical passage text and authoritative metadata (`document_id`, `document_version_id`, `chunk_id`, `source_location`) are hydrated from PostgreSQL by `chunk_id` (ensuring any recently deleted/revoked document in Postgres is excluded as a final consistency guard).
+3. **Hydration, Consistency Guard & Reranking:**
+   - Canonical passage text and authoritative metadata (`document_id`, `document_version_id`, `chunk_id`, `source_location`) are hydrated from PostgreSQL by `chunk_id`. During hydration, `ChunkAuthorizationRevalidator` checks authoritative PostgreSQL state: `Document.lifecycle_status == 'active'`, `chunk.document_version_id == Document.current_version_id`, and `ctx.principals` satisfies the current `Document`/`Collection` ACL. Any stale, superseded, deleted, or revoked passage returned due to Qdrant async lag is dropped **before** reranking or LLM prompt assembly and flagged for index reconciliation.
    - If reranking is enabled in `RetrievalConfiguration`, `RerankingPipeline` sends `(query, candidate_passages)` to the configured `RerankerPort` adapter (`top_n` -> `top_k`), recording `RerankingRun` scores, model version, and latency. If the reranker fails or times out, policy governs either **graceful fallback** to fused retrieval scores (`degraded=true`) or error return.
 4. **Diagnostics Persistence:** `RetrievalRun` and ordered `RetrievedPassage` records (dense rank/score, sparse rank/score, fused score, rerank score, latency breakdown) are stored in PostgreSQL for observability (FR-10) and downstream citation verification (FR-07).
 
@@ -304,7 +304,7 @@ sequenceDiagram
 1. **Retrieval Execution:** Executes Section 6.2 to produce authorized, ranked `RetrievedPassage` objects linked to a `RetrievalRun`.
 2. **Insufficient Evidence Gate:** If zero passages pass the configured minimum relevance/similarity threshold or candidate pool is empty, `GenerationService` applies the tenant/pipeline's configured `insufficient_evidence_policy` (`abstain_explicitly` default, `return_partial_with_disclaimer`, or `http_422_insufficient_context`) without invoking hallucination-prone unconstrained generation.
 3. **Context Assembly & Prompt Boundaries:** `ContextAssembler` packs passages in rank order up to the model's context budget (`max_context_tokens`), wrapping each passage in explicit structural delimiters with `[cite:<chunk_id>]` tags and system instructions separating trusted prompt rules from untrusted retrieved document text (prompt-injection mitigation).
-4. **LLM Generation:** `LLMPort` invokes the configured LLM provider with timeout, bounded retry, and token/latency capture.
+4. **LLM Generation:** `LLMProviderPort` invokes the configured LLM provider with timeout, bounded retry, and token/latency capture.
 5. **Citation Attribution & Verification (`FR-07`):**
    - `CitationExtractor` parses citation markers from the model output.
    - `CitationVerifier` validates every citation strictly against the `RetrievalRun`'s `RetrievedPassage` set and PostgreSQL `Chunk` records:
@@ -352,14 +352,15 @@ sequenceDiagram
 
 ### 6.4 Evaluation Pipeline (FR-09)
 
-Evaluation runs reproducibly against a versioned `EvaluationDataset` containing `EvaluationCase` items (query, expected relevant `document_id`/`chunk_id` ground truth, optional reference answer):
+Evaluation runs reproducibly against an immutable, checksummed `EvaluationDataset` version containing `EvaluationCase` items (query, expected relevant `document_id`/`chunk_id` ground truth, optional graded relevance scores `0..3`, `expects_abstention` flag, and optional reference answer):
 
-1. Triggered via `POST /api/v1/evaluations/runs`, pinning `(dataset_id, dataset_version, index_config_id, retrieval_config_id, generation_config_id)`.
-2. `EvaluationWorker` executes each case through `RetrievalEngine` (and optionally `GenerationService`), computing:
-   - **Retrieval metrics (deterministic):** `Recall@K`, `Precision@K`, `MRR`, `nDCG@K`.
-   - **Citation & Operational metrics (deterministic):** `Citation Validity Rate`, `Retrieval/Reranking/Generation P50/P95 Latency`, `Token Consumption`, error counts.
-   - **Generation quality metrics (configurable judge):** `Faithfulness`, `Answer Relevance`, `Context Relevance`, `Unsupported-Claim Rate` using a pinned `EvaluationJudge` model/prompt version.
-3. All per-case outcomes and aggregate metrics are persisted in PostgreSQL (`EvaluationRun`, `EvaluationCaseResult`) enabling side-by-side regression comparisons across configuration versions.
+1. **Reproducible Run Pinning:** Triggered via `POST /api/v1/evaluations/runs`, pinning `(dataset_id, dataset_version, dataset_checksum, index_config_id, retrieval_config_id, generation_config, judge_config, baseline_run_id | None)`.
+2. **Deterministic vs. Judge-Based Metric Separation:** `worker-eval` executes each case through `RetrievalEngine` (and optionally `GenerationService`), strictly separating:
+   - **Deterministic Retrieval Metrics:** `Recall@K`, `Precision@K`, `MRR`, `nDCG@K` (computed purely from retrieved chunk/doc IDs vs. ground-truth judgments).
+   - **Deterministic Citation & Operational Metrics:** `Citation Validity Rate`, `Retrieval/Reranking/Generation P50/P95 Latency`, `Token Consumption`, error counts.
+   - **Model-Evaluated Generation Metrics:** `Faithfulness`, `Answer Relevance`, `Context Relevance`, `Unsupported-Claim Rate`.
+3. **LLM-as-Judge Isolation & Opt-In Policy:** External LLM-as-judge providers are strictly **opt-in** (`external_judge_opt_in = false` default). By default, evaluation runs execute deterministic retrieval/citation metrics or local/self-hosted judge models (`Ollama`/local NLI) with zero external tenant data egress. Invoking an external judge without explicit opt-in and tenant provider approval fails closed (`403`/`422`).
+4. **Baseline Comparison, Regression Detection & Human Review:** `EvaluationRun` outputs can be compared against a `baseline_run_id` using configurable `RegressionThresholds` (e.g., max allowed delta on `nDCG@10` or `citation_validity_rate`) to flag CI/release regressions. `evaluation_case_results` also support optional human review annotations (`reviewer_id`, `verdict`, `notes`, `calibrated_score`) for judge calibration and failure triage.
 
 ```mermaid
 flowchart LR
@@ -384,12 +385,12 @@ flowchart LR
 
 ## 7. Multi-Tenancy & Authorization Flow (FR-08, NFR-03)
 
-Groundline enforces **fail-closed defense-in-depth** across four layers:
+Groundline enforces **fail-closed defense-in-depth** across four layers, with **document-level authorization security primitives active from Release 1** (distinguished from the administrative web dashboard UI scheduled in Release 5):
 
 1. **Identity & Credential Verification (`AuthMiddleware`):** Accepts OIDC/JWT Bearer tokens (`User`) or scoped hashed `APIKey` (`X-API-Key` / `Authorization: Bearer glk_...`). Missing, expired, revoked, or malformed credentials terminate immediately with `401 Unauthorized`.
-2. **Tenant & Principal Context (`AuthContext`):** Resolves `tenant_id`, `organization_id`, `roles`, and `principals` (user ID, group/role IDs). If `X-Tenant-ID` header is provided and conflicts with the credential's bound tenant, the request fails closed (`403 Forbidden`).
-3. **Database Enforcement (PostgreSQL RLS):** Every DB session acquired for a tenant request executes `SET LOCAL app.current_tenant_id = '<uuid>'` inside the transaction. Row-Level Security policies ensure queries cannot read or mutate rows of another tenant even if an application query omits a `WHERE tenant_id = ...` clause.
-4. **Search Engine Enforcement (Qdrant Pre-Filters):** `RetrievalFilterBuilder` unconditionally injects `tenant_id` and `acl_principals` conditions into every Qdrant query and every hybrid `prefetch` block before vector/sparse scoring occurs.
+2. **Tenant, Principal & ACL Inheritance Context (`AuthContext`):** Resolves `tenant_id`, `organization_id`, `roles`, and `principals` (`user:<uuid>`, `role:<name>`, `api_key:<uuid>`, `tenant:<uuid>`). If `X-Tenant-ID` header is provided and conflicts with the credential's bound tenant, the request fails closed (`403 Forbidden`). Collections and Documents support `visibility` (`tenant` | `restricted`), `inherit_collection_acl`, `acl_principals`, and `acl_version`.
+3. **Database Enforcement (PostgreSQL RLS):** Every DB session acquired for a tenant request executes `SET LOCAL app.current_tenant_id = '<uuid>'` inside an explicit transaction using the non-privileged `groundline_app` role (`NOSUPERUSER NOBYPASSRLS`, separate from `groundline_migrator`). `FORCE ROW LEVEL SECURITY` guarantees zero cross-tenant reads/writes even across pooled connections.
+4. **Search Engine Enforcement + Postgres Hydration Revalidation:** `RetrievalFilterBuilder` unconditionally injects `tenant_id` and `acl_principals` conditions into every Qdrant query and every hybrid `prefetch` block before scoring; PostgreSQL hydration revalidates current ACLs and `current_version_id` before any passage reaches reranking or LLM generation.
 
 ```mermaid
 flowchart TD
@@ -439,14 +440,93 @@ flowchart TD
     Reclaim --> Run
 ```
 
+### 8.1 PostgreSQL–Qdrant Consistency Model & Failure Sequences
+
+PostgreSQL is the authoritative System of Record (SoR); Qdrant is an eventually consistent derived search index. Groundline prevents stale, deleted, superseded, or unauthorized passages from ever reaching reranking or LLM context assembly via a **Synchronous SoR Gate + Asynchronous Convergence + Periodic Reconciliation** model:
+
+| Mutation / Failure | PostgreSQL (SoR) Action | Qdrant (Derived Index) Action | Read-Path Guard (Prevents Leakage) |
+|---|---|---|---|
+| **Document Deletion** | Atomic `lifecycle_status = deleting` + `deleted_at` | Best-effort sync hide (`status=deleting`) + async point delete | Hydration drops any chunk whose document is `deleting`/`deleted` |
+| **Document Update** | New `DocumentVersion` stays `processing`; `current_version_id` updates only after 100% of chunks upsert | New points carry new `document_version_id`; old version points deleted asynchronously after cutover | Hydration requires `chunk.document_version_id == document.current_version_id` |
+| **ACL Change / Revocation** | Sync update of `acl_principals` + `acl_version + 1` | Sync best-effort `set_payload` + async `acl_sync` retry job | Hydration revalidates `ctx.principals` against authoritative Postgres ACLs |
+| **Indexing Failure / Partial Write** | `ProcessingRun = failed`; `DocumentVersion` never promoted to `current_version_id` | Partial points share unpromoted `document_version_id` | Unpromoted versions are invisible to hydration and cleaned by reconciliation |
+| **Reindexing** | New `IndexConfiguration` builds shadow run; `Collection.active_index_config_id` swaps atomically | Shadow `vector_namespace` populated before cutover | Live traffic queries old namespace until atomic swap succeeds |
+| **Index Reconciliation** | Periodic `worker-ingestion` reconciliation task scans active vs. deleted/superseded metadata | Deletes orphaned points and repairs `acl_version` mismatches | Guarantees bounded convergence even after transient Qdrant outages |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin
+    actor User
+    participant API as FastAPI API
+    participant PG as PostgreSQL (SoR)
+    participant Qdrant as Qdrant Index
+    participant Queue as Redis Streams
+    participant LLM as Rerank / LLM
+
+    Admin->>API: PATCH /documents/{id}/permissions (revoke User access)
+    API->>PG: Tx: Update acl_principals & increment acl_version
+    API->>Qdrant: Best-effort set_payload(acl_principals, acl_version)
+    Note over API,Qdrant: Suppose Qdrant update times out transiently
+    API->>Queue: Enqueue acl_sync fallback job
+    API-->>Admin: 200 OK (revocation active immediately in SoR)
+
+    User->>API: POST /api/v1/qa (query matching document)
+    API->>Qdrant: query_points (stale Qdrant payload still permits User)
+    Qdrant-->>API: Returns candidate chunk_id (stale ACL)
+    API->>PG: Hydrate chunk & revalidate Document/Collection ACL (RLS scoped)
+    PG-->>API: Access denied for User -> drop candidate passage
+    API->>LLM: Context contains zero revoked passages (abstains if empty)
+    API-->>User: 200 OK (no unauthorized content leaked)
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Worker as Processing Worker
+    participant PG as PostgreSQL (SoR)
+    participant Qdrant as Qdrant Index
+    participant Queue as Redis Streams
+    participant Reconcile as Reconciliation Worker
+
+    Worker->>PG: Persist Chunks for DocumentVersion v2 (status=processing)
+    Worker->>Qdrant: Upsert batch 1 of 3 (document_version_id=v2)
+    Qdrant-->>Worker: OK
+    Worker->>Qdrant: Upsert batch 2 of 3 (timeout / partial write failure)
+    Qdrant-->>Worker: Error 504 Timeout
+    Worker->>PG: Document.current_version_id remains v1 (v2 not promoted)
+    Note over PG,Qdrant: Concurrent queries continue serving v1; partial v2 chunks ignored by hydration
+    Worker->>Queue: Retry with backoff (no XACK until all batches + Postgres commit)
+    alt Max Retries Exceeded
+        Worker->>PG: Mark ProcessingRun=failed, DocumentVersion=failed
+        Worker->>Queue: Route to groundline:dlq + XACK
+        Reconcile->>Qdrant: Sweep unpromoted failed v2 points
+    end
+```
+
+### 8.2 Approved NFR-01 Performance & Retrieval Benchmark Profile (Targets Only — Not Yet Measured)
+
+All figures below are **Project Owner-Approved Engineering Targets** for post-implementation verification (zero results invented):
+
+- **Reference Corpus & Tenant Skew:** `25,000` documents (`40%` PDF, `25%` DOCX, `20%` MD, `10%` HTML, `5%` TXT) -> `500,000` chunks (`~400` tokens average, `1536`-dim dense + sparse BM25/IDF vectors) across `10` tenants with deliberate skew (`1` heavy tenant holding `40%` / `200,000` chunks; `9` tenants sharing `300,000` chunks) and three ACL selectivity bands (`1%`, `10%`, `100%`).
+- **Dataset Generation & Reproducibility:** Deterministic seeded synthetic corpus generator + pinned `dataset_checksum`, `IndexConfiguration`, `RetrievalConfiguration`, git SHA, and container resource limits (`8 vCPU / 32 GB RAM` single-node reference host).
+- **Run Protocol & Pass Rule:** `3 min` warm-up followed by `10 min` steady-state measurement per concurrency tier (`25 QPS`, `50 QPS`), executed across **`3` independent runs** on reset snapshots. **Every one of the `3` runs must individually pass** all latency and error-rate gates (no pass-by-average).
+- **Workload & Metric Separation:**
+  - *Retrieval-Only Latency:* Measures API auth/RBAC/RLS + Qdrant search/RRF + Postgres hydration/ACL revalidation (`P95 < 100 ms` API overhead; `P95 < 500 ms` hybrid retrieval).
+  - *Embedding Provider Latency:* Measured and reported separately (`embedding_provider_latency_ms` P50/P95/P99) using both a deterministic local/cached baseline and a live provider profile.
+  - *End-to-End QA / Rerank Latency:* Measures full pipeline including `RerankerPort` and `LLMProviderPort` spans separately.
+  - *Concurrent Ingestion + Query:* Runs `25 QPS` / `50 QPS` retrieval concurrently with `5 docs/sec` streaming uploads + `worker-ingestion` indexing to verify non-blocking NFR-01 behavior.
+- **5-System Retrieval Benchmark (`ADR-004`):** Evaluates Dense-only, Sparse-only, Hybrid (RRF), Hybrid+Reranking, and OpenSearch BM25 on the **identical corpus and relevance judgments** using aggregate improvement targets (`Hybrid >= max(Dense, Sparse)` on `nDCG@10`/`Recall@20`) and per-category non-regression thresholds (`<= 3%` `nDCG@10` tolerance vs. best single-mode baseline; Hybrid is not required to win every individual category).
+
 ---
 
 ## 9. Deployment Topology & Scalability Strategy (NFR-04, NFR-06)
 
 - **Local / Development (`Docker Compose`):** Single `docker-compose.yml` with explicit profiles:
-  - `core`: `api`, `worker-ingestion`, `postgres`, `qdrant`, `redis`, `minio` (+ `minio-init` bucket setup).
+  - `core`: `api`, `worker-ingestion`, `worker-eval`, `postgres`, `qdrant`, `redis`, `minio` (+ `minio-init` bucket setup).
   - `observability`: `otel-collector`, `prometheus`, `grafana`.
-  - `local-models` (optional): `ollama` / local reranker sidecar.
+  - `local-models` (optional): `ollama`, `reranker-sidecar`.
+  - `opensearch` (optional): `opensearch` lexical search node.
 - **Production (`Kubernetes`):** Stateless `api` Deployment (HPA on CPU/RPS/latency), specialized worker Deployments (`worker-ingestion`, `worker-eval` with KEDA/HPA on Redis Stream lag), managed or stateful PostgreSQL (Primary + Read Replica), distributed Qdrant cluster (sharded collections + replication), Redis Sentinel/Cluster, S3/Cloud Object Storage, and optional GPU node pool for self-hosted reranker/embedding inference.
 
 ```mermaid
@@ -534,18 +614,18 @@ Detailed in `docs/architecture/RAG-SEC-001.md`. Core architectural guarantees:
 
 ---
 
-## 13. Open Questions Requiring Project Owner Decisions
+## 13. Resolved Architecture Decisions (Project Owner Approved — 2026-12-25)
 
-The following ambiguities or gaps were identified in `RAG-PRD-001.md` and must be resolved prior to finalizing `RAG-ERD-001` / `RAG-API-001` for implementation:
+The following eight questions identified during `RAG-PRD-001` analysis were resolved and **Approved by the Project Owner (`2026-12-25`)**:
 
-1. **Organization vs. Tenant Hierarchy:** `RAG-PRD-001` Section 10 lists both `Organization` and `Tenant`. Should an `Organization` own 1..N isolated `Tenant` workspaces (e.g., prod/staging or business units), or are they 1:1? (Draft `RAG-ERD-001` models `Organization 1:N Tenant` for flexibility; requires confirmation.)
-2. **Document-Level ACL Granularity (Release 1 vs. Release 5):** Problem Statement #6 mentions document-level access control and FR-04 lists `Authorization scope`, while Release 5 schedules RBAC and permission-aware retrieval. Should Release 1 support collection-level RBAC + tenant isolation with optional `acl_principals` metadata hooks, deferring fine-grained per-document ACL management APIs to Release 5?
-3. **Reference Benchmark Profile (NFR-01):** NFR-01 specifies API overhead P95 < 100 ms and hybrid retrieval P95 < 500 ms for a "defined reference dataset and deployment profile." What corpus size (e.g., 100k vs. 1M chunks), vector dimension, concurrency, and Docker/K8s hardware profile should serve as the baseline benchmark?
-4. **Hard Deletion vs. Audit/Evaluation Retention:** When a document is deleted (FR-01), must `RetrievedPassage`, `Citation` text snippets, and `EvaluationRun` references to its chunks be hard-purged/redacted (for GDPR/privacy compliance), or retained as immutable historical snapshots?
-5. **Default Sparse Engine for Release 2:** Should Release 2 standardize on **Qdrant native sparse vectors (BM25/IDF)** as the zero-extra-cluster baseline (ADR-004 proposal), or mandate **OpenSearch** from Release 2?
-6. **Evaluation LLM Judge Policy (FR-09):** Faithfulness and relevance metrics typically invoke an LLM-as-a-judge or NLI model. Are external LLM judges permitted on tenant corpus data by default, or must evaluation configs require explicit tenant opt-in / local judge support?
-7. **Open-Source License Selection:** `RAG-PRD-001` specifies public open-source visibility and a `LICENSE` file. Which license (e.g., Apache 2.0 to align with FastAPI/Qdrant/OTel ecosystems, vs. MIT) is approved?
-8. **MCP Server Transport Scope (FR-12, Release 6):** Should future MCP integration be packaged as a lightweight adapter calling the versioned REST API (recommended to reuse auth/RBAC/audit identically) or run in-process with `apps/api`?
+1. **Organization vs. Tenant Hierarchy (`Approved Decision`):** `Organization` has a **one-to-many (`1:N`)** relationship with `Tenant`, enabling an enterprise organization to isolate multiple environments or business units cleanly.
+2. **Document-Level Authorization Phasing (`Approved Decision`):** **Document-level authorization security primitives exist from Release 1** (principals, collection/document ACL inheritance, Qdrant pre-filtering, Postgres hydration revalidation, fail-closed worker propagation), while the **administrative web dashboard UI** remains in Release 5.
+3. **Reference Benchmark Profile (`Approved Decision`):** The **NFR-01 Performance Reference Profile** (§8.2) is approved prior to implementation.
+4. **Hard Deletion vs. Audit Retention (`Approved Decision`):** Deleted document content (raw S3 objects, Qdrant points, `chunks` text, and cached passage/citation text snippets) is **purged from active storage**, retaining only permitted **non-content audit metadata** (`audit_events`: actor, timestamp, document ID, action) for a configurable `365-day` default retention window (`90–2555` days).
+5. **Default Sparse Engine for Release 2 (`Approved Decision`):** **Qdrant native sparse vectors + RRF** is the approved initial sparse retrieval candidate for Release 2; **OpenSearch remains an optional pluggable adapter** behind `SparseRetrieverPort` subject to Release 2 benchmark validation (ADR-004).
+6. **Evaluation LLM-as-Judge Policy (`Approved Decision`):** **External LLM-as-judge providers are strictly opt-in** per tenant/evaluation run; local/self-hosted judges and deterministic retrieval/citation metrics are supported with zero external egress by default.
+7. **Open-Source License Selection (`Approved Decision`):** **Apache License 2.0** is the approved repository license for `groundline`.
+8. **MCP Server Architecture (`Approved Decision`):** The future **MCP server** (Release 6) will run as a **separate thin adapter over Groundline's versioned REST APIs (`/api/v1/*`)**, reusing API auth, RBAC, rate limits, and audit logging identically.
 
 ---
 

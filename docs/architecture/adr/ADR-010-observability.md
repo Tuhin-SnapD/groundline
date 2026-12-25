@@ -1,7 +1,8 @@
 # ADR-010: Observability
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-001`, `ADR-002`
 - **Infrastructure Classification:** Required (`OpenTelemetry SDK`, `Structured JSON Logs`, `Postgres Diagnostics`); Recommended/Required in Compose Observability Profile (`OTel Collector`, `Prometheus`, `Grafana`)
 

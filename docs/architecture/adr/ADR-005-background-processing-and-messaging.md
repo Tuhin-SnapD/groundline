@@ -1,7 +1,8 @@
 # ADR-005: Background Processing and Messaging
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
+- **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-002`
 - **Infrastructure Classification:** Required (`Redis 7+` Streams & Selective Cache); Future (`Apache Kafka` KRaft)
 
@@ -67,9 +68,30 @@ Kafka becomes justified (**Future infrastructure**) only if Groundline later exp
   2. **Authoritative job/document lifecycle state:** PostgreSQL is the sole SoR.
   3. **Raw secrets or unhashed API keys.**
 
+## Redis Streams Reliability & Effectively-Once Processing Model
+
+Groundline explicitly treats Redis Streams as an **at-least-once transport**—it **never** claims exactly-once transport delivery. Instead, Groundline achieves **effectively-once business processing** by pairing Redis Streams delivery primitives with PostgreSQL ACID state transitions and idempotent worker operations:
+
+1. **Redis Persistence:** Redis runs with Append-Only File persistence (`appendonly yes`, `appendfsync everysec`) plus periodic RDB snapshots. Because `appendfsync everysec` carries up to a ~1s crash window in Redis itself, Redis is **not** the durable System of Record—PostgreSQL is.
+2. **Transactional Outbox Dispatch (`outbox_events`):** When `apps/api` accepts an upload or evaluation run, it writes `IngestionJob` (`status=queued`) and an `outbox_events` row inside the **same PostgreSQL ACID transaction**. After commit, it performs a fast-path `XADD` to Redis Streams and marks the outbox row dispatched.
+3. **Consumer Groups & Acknowledgement Timing:** Workers consume via `XGROUP CREATE ... MKSTREAM` and `XREADGROUP`. A worker calls `XACK` **strictly after** PostgreSQL commits the final `ProcessingRun`/`DocumentVersion` transaction and Qdrant upserts succeed—never on read or mid-flight.
+4. **Pending-Entry Recovery (`XAUTOCLAIM`):** Unacknowledged messages stay in the Consumer Group Pending Entries List (PEL). Healthy workers run a periodic recovery loop calling `XAUTOCLAIM` for entries idle longer than the worker lease/visibility threshold (e.g., `60,000 ms`, extended via heartbeat for large PDFs).
+5. **Duplicate Delivery & Idempotent Processing:** Redeliveries (from `XAUTOCLAIM`, network retries, or outbox replay) are handled safely because:
+   - Workers execute a conditional PostgreSQL Compare-And-Swap (`UPDATE ingestion_jobs SET status='running', attempt_count=attempt_count+1 WHERE id=:job_id AND status IN ('queued', 'retrying')` or reclaim after lease expiry). Jobs already marked `succeeded` are `XACK`ed immediately as no-ops.
+   - `Chunk` IDs are deterministic (`uuid5(processing_run_id, chunk_index)`), Postgres writes use `ON CONFLICT DO NOTHING/UPDATE`, and Qdrant `upsert` overwrites identically by `chunk_id`.
+6. **Retry Policy & Backoff:** Transient failures (429/5xx/provider timeout) transition the job to `retrying` with bounded attempts (`max_attempts = 5`) and exponential backoff + jitter (`next_attempt_at` scheduled via Postgres/delayed retry ZSET before re-`XADD`).
+7. **Dead-Letter Handling & Poison Messages:**
+   - Permanent errors (corrupt file, unsupported MIME, `DimensionMismatchError`) bypass retries, transition the job to `failed` immediately with structured `error_code`, and `XACK` the stream entry.
+   - Messages exceeding `max_attempts` OR exceeding `XAUTOCLAIM`/`XPENDING` delivery count thresholds (poison messages causing repeated worker OOM/crashes) are quarantined into `groundline:dlq` (`XADD`) + marked `dead_lettered` in PostgreSQL, then `XACK`ed from the main stream with an alert emitted.
+8. **Backpressure:**
+   - Stream growth is bounded by `XTRIM ... MAXLEN ~` (only trimming acknowledged history or capped retention while Postgres outbox/jobs retain full history).
+   - Workers bound in-flight concurrency via `XREADGROUP COUNT` + async semaphore and enforce per-tenant concurrency quotas (`max_active_jobs_per_tenant`) to prevent noisy-neighbor starvation.
+   - API ingestion checks queue/outbox backlog thresholds and returns `429`/`503` (`Retry-After`) if extreme saturation occurs.
+9. **Redis Outage Recovery:** If Redis is unreachable at API request time, the PostgreSQL transaction still commits `IngestionJob` + `outbox_events` safely (returning `202 Accepted` or bounded backpressure error). When Redis recovers, a background `OutboxRelayWorker` polls undispatched `outbox_events` (`dispatched_at IS NULL`) and `XADD`s them into Redis Streams; if Redis lost its in-memory stream entirely, any Postgres `IngestionJob` in `queued`/`running` past its lease is re-dispatched from the outbox/recovery sweeper with zero lost jobs.
+
 ## Operational Implications
 
-- Redis runs with AOF persistence (`appendonly yes`) enabled in Docker Compose / production.
+- Redis runs with AOF persistence (`appendonly yes`, `appendfsync everysec`) enabled in Docker Compose / production.
 - Streams are trimmed (`XTRIM ... MINID` or `MAXLEN ~`) only after `XACK`; unacknowledged jobs remain inspectable in PEL.
 - Per-tenant fair scheduling or concurrency limits can be enforced in `JobDispatcher` to prevent one tenant's 50,000-doc batch from starving other tenants (noisy-neighbor protection).
 
