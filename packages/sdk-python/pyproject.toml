@@ -1,0 +1,16 @@
+[project]
+name = "groundline-sdk"
+version = "0.1.0"
+description = "Typed Python SDK for Groundline REST API"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.28.0,<1.0.0",
+    "pydantic>=2.10.0,<3.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["groundline_sdk"]

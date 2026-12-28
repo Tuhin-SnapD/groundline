@@ -4,7 +4,7 @@
 - **Date:** 2026-12-15
 - **Approved Date:** 2026-12-25
 - **Related Documents:** `RAG-PRD-001`, `RAG-ARCH-001`, `ADR-002`
-- **Infrastructure Classification:** Required (`MinIO` local / `S3-compatible` production)
+- **Infrastructure Classification:** Required (`RustFS` / S3-compatible local / `S3-compatible` production)
 
 ---
 
@@ -45,7 +45,7 @@ Where should raw uploaded documents, normalized extracted intermediates (if pers
 ## Operational Implications
 
 - Upload sequence writes to S3 **before** committing `DocumentVersion(pending)` in PostgreSQL. If the S3 upload fails, no DB record is created; if the DB commit fails, a compensating delete removes the orphaned object (and a periodic reconciliation job cleans unreferenced staging keys).
-- MinIO runs as a lightweight container in `docker-compose.yml` with an init step creating the default bucket and enabling versioning/encryption settings where applicable.
+- **Deviation / Registry Update (2026-12-25):** Upstream `minio/minio` and `minio/mc` container images were discontinued and removed from Docker Hub and Quay.io. Local Docker development therefore uses **RustFS (`rustfs/rustfs`, Apache 2.0)** as the S3-compatible local engine behind the identical `ObjectStoragePort` / `boto3` S3 contract (`scripts/init_s3.py` initializes buckets via S3 API).
 
 ## Security Implications
 

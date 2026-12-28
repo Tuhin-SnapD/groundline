@@ -1,0 +1,198 @@
+[project]
+name = "groundline"
+version = "0.1.0"
+description = "Enterprise RAG & Knowledge Intelligence Platform"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "alembic>=1.14.0,<2.0.0",
+    "asyncpg>=0.30.0,<1.0.0",
+    "boto3>=1.35.0,<2.0.0",
+    "fastapi>=0.115.0,<1.0.0",
+    "httpx>=0.28.0,<1.0.0",
+    "opentelemetry-api>=1.29.0,<2.0.0",
+    "opentelemetry-exporter-otlp>=1.29.0,<2.0.0",
+    "opentelemetry-instrumentation-fastapi>=0.50b0,<1.0.0",
+    "opentelemetry-instrumentation-httpx>=0.50b0,<1.0.0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.50b0,<1.0.0",
+    "opentelemetry-sdk>=1.29.0,<2.0.0",
+    "pydantic>=2.10.0,<3.0.0",
+    "pydantic-settings>=2.7.0,<3.0.0",
+    "pyjwt[crypto]>=2.10.0,<3.0.0",
+    "python-multipart>=0.0.20,<1.0.0",
+    "qdrant-client>=1.13.0,<2.0.0",
+    "redis>=5.2.0,<6.0.0",
+    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "structlog>=24.4.0,<26.0.0",
+    "argon2-cffi>=23.1.0,<26.0.0",
+    "uvicorn[standard]>=0.34.0,<1.0.0",
+    "groundline-core",
+    "groundline-ingestion",
+    "groundline-processing",
+    "groundline-embeddings",
+    "groundline-retrieval",
+    "groundline-reranking",
+    "groundline-generation",
+    "groundline-evaluation",
+    "groundline-sdk",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1,<3.0",
+    "mypy>=1.14.0,<2.0.0",
+    "pytest>=8.3.0,<9.0.0",
+    "pytest-asyncio>=0.25.0,<1.0.0",
+    "pytest-cov>=6.0.0,<7.0.0",
+    "ruff>=0.9.0,<1.0.0",
+]
+
+[tool.uv.sources]
+groundline-core = { workspace = true }
+groundline-ingestion = { workspace = true }
+groundline-processing = { workspace = true }
+groundline-embeddings = { workspace = true }
+groundline-retrieval = { workspace = true }
+groundline-reranking = { workspace = true }
+groundline-generation = { workspace = true }
+groundline-evaluation = { workspace = true }
+groundline-sdk = { workspace = true }
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "apps",
+    "workers",
+    "scripts",
+    "groundline_core",
+    "groundline_ingestion",
+    "groundline_processing",
+    "groundline_embeddings",
+    "groundline_retrieval",
+    "groundline_reranking",
+    "groundline_generation",
+    "groundline_evaluation",
+    "groundline_sdk",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S105", "S106", "S108"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+warn_return_any = true
+disallow_untyped_defs = true
+plugins = ["pydantic.mypy"]
+mypy_path = [
+    "packages/core",
+    "packages/ingestion",
+    "packages/processing",
+    "packages/embeddings",
+    "packages/retrieval",
+    "packages/reranking",
+    "packages/generation",
+    "packages/evaluation",
+    "packages/sdk-python",
+]
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "qdrant_client.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = [
+    ".",
+    "packages/core",
+    "packages/ingestion",
+    "packages/processing",
+    "packages/embeddings",
+    "packages/retrieval",
+    "packages/reranking",
+    "packages/generation",
+    "packages/evaluation",
+    "packages/sdk-python",
+]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "unit: Pure in-memory unit tests without external containers",
+    "integration: Live container integration tests (PostgreSQL, Qdrant, Redis, MinIO)",
+    "contract: API schema and Python SDK contract tests",
+    "security: Tenant isolation, RLS, RBAC, and fail-closed security tests",
+    "evaluation: Retrieval and evaluation framework tests",
+]
+
+[tool.importlinter]
+root_packages = [
+    "apps",
+    "workers",
+    "groundline_core",
+    "groundline_ingestion",
+    "groundline_processing",
+    "groundline_embeddings",
+    "groundline_retrieval",
+    "groundline_reranking",
+    "groundline_generation",
+    "groundline_evaluation",
+    "groundline_sdk",
+]
+
+[[tool.importlinter.contracts]]
+name = "SDK isolation"
+type = "forbidden"
+source_modules = ["groundline_sdk"]
+forbidden_modules = [
+    "apps",
+    "workers",
+    "groundline_core",
+    "groundline_ingestion",
+    "groundline_processing",
+    "groundline_embeddings",
+    "groundline_retrieval",
+    "groundline_reranking",
+    "groundline_generation",
+    "groundline_evaluation",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core kernel isolation"
+type = "forbidden"
+source_modules = ["groundline_core"]
+forbidden_modules = [
+    "apps",
+    "workers",
+    "groundline_sdk",
+    "groundline_ingestion",
+    "groundline_processing",
+    "groundline_embeddings",
+    "groundline_retrieval",
+    "groundline_reranking",
+    "groundline_generation",
+    "groundline_evaluation",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain package independence"
+type = "independence"
+modules = [
+    "groundline_ingestion",
+    "groundline_processing",
+    "groundline_embeddings",
+    "groundline_retrieval",
+    "groundline_reranking",
+    "groundline_generation",
+    "groundline_evaluation",
+]

@@ -1,0 +1,240 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["core"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-groundline}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres_dev_only}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-groundline}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    profiles: ["core"]
+    ports:
+      - "${QDRANT_HTTP_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["core"]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  s3:
+    image: rustfs/rustfs:latest
+    profiles: ["core"]
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_HEALTH_ENDPOINT_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-groundline_s3}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-change_me_s3_dev}
+    ports:
+      - "${S3_API_PORT:-9000}:9000"
+      - "${S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - s3_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    profiles: ["core"]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://${POSTGRES_MIGRATOR_USER:-groundline_migrator}:${POSTGRES_MIGRATOR_PASSWORD:-change_me_migrator_dev}@postgres:5432/${POSTGRES_DB:-groundline}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_DEFAULT_COLLECTION: ${QDRANT_DEFAULT_COLLECTION:-chunks_1536_cosine}
+      QDRANT_VECTOR_DIMENSIONS: ${QDRANT_VECTOR_DIMENSIONS:-1536}
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_BUCKET: ${S3_BUCKET:-groundline-documents}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-groundline_s3}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-change_me_s3_dev}
+      S3_USE_SSL: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -c
+      - "/app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m scripts.init_qdrant && /app/.venv/bin/python -m scripts.init_s3"
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.api
+    profiles: ["core"]
+    environment:
+      GROUNDLINE_ENV: ${GROUNDLINE_ENV:-development}
+      GROUNDLINE_LOG_LEVEL: ${GROUNDLINE_LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-groundline_app}:${POSTGRES_APP_PASSWORD:-change_me_app_dev}@postgres:5432/${POSTGRES_DB:-groundline}
+      QDRANT_URL: http://qdrant:6333
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_BUCKET: ${S3_BUCKET:-groundline-documents}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-groundline_s3}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-change_me_s3_dev}
+      S3_USE_SSL: "false"
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "${GROUNDLINE_API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker-ingestion:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    profiles: ["core"]
+    environment:
+      GROUNDLINE_ENV: ${GROUNDLINE_ENV:-development}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-groundline_app}:${POSTGRES_APP_PASSWORD:-change_me_app_dev}@postgres:5432/${POSTGRES_DB:-groundline}
+      QDRANT_URL: http://qdrant:6333
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_BUCKET: ${S3_BUCKET:-groundline-documents}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-groundline_s3}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-change_me_s3_dev}
+      S3_USE_SSL: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["/app/.venv/bin/python", "-m", "workers.main", "--role", "ingestion"]
+
+  worker-eval:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    profiles: ["core"]
+    environment:
+      GROUNDLINE_ENV: ${GROUNDLINE_ENV:-development}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-groundline_app}:${POSTGRES_APP_PASSWORD:-change_me_app_dev}@postgres:5432/${POSTGRES_DB:-groundline}
+      QDRANT_URL: http://qdrant:6333
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_BUCKET: ${S3_BUCKET:-groundline-documents}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-groundline_s3}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-change_me_s3_dev}
+      S3_USE_SSL: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["/app/.venv/bin/python", "-m", "workers.main", "--role", "eval"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.119.0
+    profiles: ["observability"]
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infrastructure/observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "${OTEL_HTTP_PORT:-4318}:4318"
+      - "${OTEL_PROM_PORT:-8889}:8889"
+
+  prometheus:
+    image: prom/prometheus:v3.2.0
+    profiles: ["observability"]
+    volumes:
+      - ./infrastructure/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    profiles: ["observability"]
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+
+  ollama:
+    image: ollama/ollama:0.5.12
+    profiles: ["local-models"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  opensearch:
+    image: opensearchproject/opensearch:2.19.0
+    profiles: ["opensearch"]
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+
+volumes:
+  pg_data:
+  qdrant_data:
+  redis_data:
+  s3_data:
+  ollama_data:

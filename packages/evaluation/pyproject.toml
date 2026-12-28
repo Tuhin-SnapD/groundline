@@ -1,0 +1,13 @@
+[project]
+name = "groundline-evaluation"
+version = "0.1.0"
+description = "Groundline reproducible retrieval and generation evaluation framework"
+requires-python = ">=3.12,<3.13"
+dependencies = ["groundline-core"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["groundline_evaluation"]
