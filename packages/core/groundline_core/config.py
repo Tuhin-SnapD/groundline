@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
-    # Object storage (S3 / MinIO)
+    # Object storage (S3 / RustFS / MinIO-compatible)
     s3_endpoint_url: str = "http://localhost:9000"
     s3_region: str = "us-east-1"
     s3_bucket: str = "groundline-documents"
@@ -51,10 +51,15 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str | None = None
     otel_enabled: bool = False
 
-    # Auth placeholders (M3 expands full OIDC/API key handling)
+    # Auth & Security (RAG-SEC-001)
     jwt_issuer: str = "https://groundline.local"
     jwt_audience: str = "groundline-api"
+    jwt_public_key_pem: str | None = None
+    jwt_jwks_url: str | None = None
+    jwt_algorithms: list[str] = Field(default_factory=lambda: ["RS256", "ES256"])
     api_key_pepper: str = ""
+    auth_cache_ttl_seconds: int = 45
+    audit_retention_days: int = 365
 
 
 @lru_cache(maxsize=1)

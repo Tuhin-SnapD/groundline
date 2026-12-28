@@ -1,30 +1,117 @@
 """Groundline core kernel package."""
 
+from groundline_core.audit import (
+    AuditEventCreate,
+    AuditLoggerPort,
+    PostgresAuditLogger,
+    redact_sensitive_mapping,
+)
+from groundline_core.auth import (
+    AuthResolverPort,
+    JWTAuthVerifier,
+    PostgresRedisAuthResolver,
+    generate_api_key,
+    hash_api_key_secret,
+    parse_api_key,
+    verify_api_key_secret,
+)
 from groundline_core.config import Settings, get_settings
-from groundline_core.db import create_app_engine, create_session_factory, tenant_transaction
+from groundline_core.db import (
+    create_app_engine,
+    create_session_factory,
+    organization_transaction,
+    tenant_transaction,
+)
 from groundline_core.errors import (
     AuthenticationError,
     AuthorizationError,
     ConfigurationError,
+    ConflictError,
     DependencyUnavailableError,
     GroundlineError,
     ProblemDetail,
+    RateLimitError,
+    ResourceNotFoundError,
+    ValidationError,
+)
+from groundline_core.models import (
+    APIKeyModel,
+    AuditEventModel,
+    Base,
+    OrganizationModel,
+    RoleModel,
+    TenantModel,
+    UserModel,
+    UserRoleModel,
+)
+from groundline_core.rbac import (
+    ALL_TENANT_PERMISSIONS,
+    BASELINE_ROLE_PERMISSIONS,
+    ACLDecision,
+    AuthContext,
+    Permission,
+    RBACAuthorizer,
+    build_principals,
+    evaluate_collection_and_document_acl,
+)
+from groundline_core.resilience import (
+    CircuitBreaker,
+    CircuitBreakerOpenError,
+    RetryPolicy,
 )
 from groundline_core.telemetry import configure_logging, configure_telemetry, get_logger
+from groundline_core.uow import PostgresUnitOfWork, UnitOfWorkPort
 
 __all__ = [
+    "ALL_TENANT_PERMISSIONS",
+    "BASELINE_ROLE_PERMISSIONS",
+    "ACLDecision",
+    "APIKeyModel",
+    "AuditEventCreate",
+    "AuditEventModel",
+    "AuditLoggerPort",
+    "AuthContext",
+    "AuthResolverPort",
     "AuthenticationError",
     "AuthorizationError",
+    "Base",
+    "CircuitBreaker",
+    "CircuitBreakerOpenError",
     "ConfigurationError",
+    "ConflictError",
     "DependencyUnavailableError",
     "GroundlineError",
+    "JWTAuthVerifier",
+    "OrganizationModel",
+    "Permission",
+    "PostgresAuditLogger",
+    "PostgresRedisAuthResolver",
+    "PostgresUnitOfWork",
     "ProblemDetail",
+    "RBACAuthorizer",
+    "RateLimitError",
+    "ResourceNotFoundError",
+    "RetryPolicy",
+    "RoleModel",
     "Settings",
+    "TenantModel",
+    "UnitOfWorkPort",
+    "UserModel",
+    "UserRoleModel",
+    "ValidationError",
+    "build_principals",
     "configure_logging",
     "configure_telemetry",
     "create_app_engine",
     "create_session_factory",
+    "evaluate_collection_and_document_acl",
+    "generate_api_key",
     "get_logger",
     "get_settings",
+    "hash_api_key_secret",
+    "organization_transaction",
+    "parse_api_key",
+    "redact_sensitive_mapping",
     "tenant_transaction",
+    "verify_api_key_secret",
 ]

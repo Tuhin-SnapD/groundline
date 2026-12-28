@@ -5,20 +5,26 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.asyncio import Redis
 
 from apps.api.health import ReadinessResponse, run_readiness_checks
+from apps.api.routers import api_keys, audit, tenants
 from groundline_core import (
     GroundlineError,
+    PostgresAuditLogger,
+    PostgresRedisAuthResolver,
+    PostgresUnitOfWork,
     ProblemDetail,
+    RBACAuthorizer,
     Settings,
     configure_logging,
     configure_telemetry,
     create_app_engine,
+    create_session_factory,
     get_settings,
 )
 
@@ -36,10 +42,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_app_engine(cfg.database_url)
+        session_factory = create_session_factory(engine)
         redis_client = Redis.from_url(cfg.redis_url, decode_responses=True)
+
         app.state.settings = cfg
         app.state.db_engine = engine
+        app.state.session_factory = session_factory
         app.state.redis_client = redis_client
+        app.state.uow = PostgresUnitOfWork(session_factory)
+        app.state.audit_logger = PostgresAuditLogger()
+        app.state.rbac = RBACAuthorizer()
+        app.state.auth_resolver = PostgresRedisAuthResolver(
+            session_factory=session_factory,
+            settings=cfg,
+            redis_client=redis_client,
+        )
         try:
             yield
         finally:
@@ -102,6 +119,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         status_code = 200 if result.status == "ready" else 503
         return JSONResponse(status_code=status_code, content=result.model_dump())
+
+    v1_router = APIRouter(prefix="/api/v1")
+    v1_router.include_router(tenants.router)
+    v1_router.include_router(api_keys.router)
+    v1_router.include_router(audit.router)
+    app.include_router(v1_router)
 
     return app
 

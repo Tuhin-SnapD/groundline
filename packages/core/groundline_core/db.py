@@ -38,16 +38,43 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 async def tenant_transaction(
     session_factory: async_sessionmaker[AsyncSession],
     tenant_id: UUID,
+    *,
+    organization_id: UUID | None = None,
+    include_deleted: bool = False,
 ) -> AsyncIterator[AsyncSession]:
     """Open an explicit transaction with transaction-scoped `SET LOCAL` tenant context.
 
-    PostgreSQL resets `app.current_tenant_id` automatically on COMMIT or ROLLBACK,
-    preventing tenant context bleed across pooled connections.
+    PostgreSQL resets `app.current_tenant_id` and `app.current_organization_id`
+    automatically on COMMIT or ROLLBACK, preventing context bleed across pooled connections.
     """
     async with session_factory() as session:
         async with session.begin():
             await session.execute(
                 text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
                 {"tenant_id": str(tenant_id)},
+            )
+            if organization_id is not None:
+                await session.execute(
+                    text("SELECT set_config('app.current_organization_id', :org_id, true)"),
+                    {"org_id": str(organization_id)},
+                )
+            if include_deleted:
+                await session.execute(
+                    text("SELECT set_config('app.include_deleted', 'true', true)")
+                )
+            yield session
+
+
+@asynccontextmanager
+async def organization_transaction(
+    session_factory: async_sessionmaker[AsyncSession],
+    organization_id: UUID,
+) -> AsyncIterator[AsyncSession]:
+    """Open an organization-scoped transaction with `SET LOCAL app.current_organization_id`."""
+    async with session_factory() as session:
+        async with session.begin():
+            await session.execute(
+                text("SELECT set_config('app.current_organization_id', :org_id, true)"),
+                {"org_id": str(organization_id)},
             )
             yield session

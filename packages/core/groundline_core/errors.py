@@ -46,12 +46,44 @@ class AuthorizationError(GroundlineError):
     title = "Forbidden"
 
 
+class ResourceNotFoundError(GroundlineError):
+    """Raised when a resource is missing or outside the caller's tenant scope."""
+
+    status_code = 404
+    error_code = "RESOURCE_NOT_FOUND"
+    title = "Not Found"
+
+
+class ConflictError(GroundlineError):
+    """Raised on duplicate or conflicting resource state."""
+
+    status_code = 409
+    error_code = "CONFLICT"
+    title = "Conflict"
+
+
 class ConfigurationError(GroundlineError):
     """Raised on invalid runtime or index/provider configuration."""
 
     status_code = 400
     error_code = "INVALID_CONFIG"
     title = "Bad Request"
+
+
+class ValidationError(GroundlineError):
+    """Raised on malformed API or domain input."""
+
+    status_code = 400
+    error_code = "VALIDATION_ERROR"
+    title = "Bad Request"
+
+
+class RateLimitError(GroundlineError):
+    """Raised when tenant or API key request quotas are exceeded."""
+
+    status_code = 429
+    error_code = "RATE_LIMIT_EXCEEDED"
+    title = "Too Many Requests"
 
 
 class DependencyUnavailableError(GroundlineError):
