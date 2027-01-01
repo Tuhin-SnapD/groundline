@@ -1,12 +1,37 @@
 [project]
 name = "groundline-sdk"
 version = "0.1.0"
-description = "Typed Python SDK for Groundline REST API"
-requires-python = ">=3.12,<3.13"
+description = "Typed Python client for the self-hosted Groundline RAG platform REST API"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "Tuhin Chakrabarty" }]
+keywords = ["rag", "retrieval", "groundline", "sdk", "api-client", "multi-tenant"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 dependencies = [
     "httpx>=0.28.0,<1.0.0",
     "pydantic>=2.10.0,<3.0.0",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.urls]
+Homepage = "https://github.com/Tuhin-SnapD/groundline"
+Repository = "https://github.com/Tuhin-SnapD/groundline"
+Documentation = "https://github.com/Tuhin-SnapD/groundline#readme"
+Issues = "https://github.com/Tuhin-SnapD/groundline/issues"
 
 [build-system]
 requires = ["hatchling"]
@@ -14,3 +39,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["groundline_sdk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["groundline_sdk", "README.md"]
