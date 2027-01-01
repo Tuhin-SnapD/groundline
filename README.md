@@ -43,7 +43,7 @@ A React + TypeScript console for the workflows the platform is designed to expos
 
 - **Search & Grounded QA** — the intended hybrid (`RRF`), dense and sparse query modes with a reranker toggle, abstention testing, inline citation provenance and latency waterfalls. The API behind it (`POST /api/v1/search`, `POST /api/v1/retrieve`) runs dense retrieval only.
 - **Ingestion & Documents** — SHA-256 versions, chunking strategies, DLQ retry state and collection-to-document ACL inheritance. The endpoints behind this view are real (`/api/v1/documents`, `/api/v1/collections/{id}/documents`, `/api/v1/ingestion-jobs/{id}`); the view is not wired to them.
-- **Retrieval Diagnostics** — per-run fusion scores, Qdrant vs. Postgres hydration drops and OpenTelemetry trace correlation. Designed; there is no per-run diagnostics API yet.
+- **Retrieval Diagnostics** — per-run fusion scores, Qdrant vs. Postgres hydration drops and OpenTelemetry trace correlation. Partially built: `GET /api/v1/retrieval-runs/{run_id}` returns the candidates evaluated, the stale-filtered count, latency, diagnostics and ranked passages stored in `retrieval_runs`; there is no list endpoint, and fusion scores arrive with hybrid retrieval in Release 2. The view does not call it.
 - **Evaluation Runs** — designed; `packages/evaluation` is a placeholder.
 - **Tenancy, ACL & Audit** — designed in the UI, over endpoints that exist: `/api/v1/tenants`, `/api/v1/api-keys`, `/api/v1/audit-events`, collection ACLs and `FORCE RLS`.
 
@@ -116,7 +116,7 @@ Every component traces back to approved engineering artifacts under [`docs/`](do
   - **Milestone 3:** Release 1 Core Auth (`glk_*` API keys + OIDC JWT), Multi-Tenancy, RBAC (`6` baseline roles + `CollectionGate AND DocumentGate` evaluator), append-only `audit_events`, `/api/v1/{tenants,api-keys,audit-events}`, and PostgreSQL `FORCE ROW LEVEL SECURITY`.
   - **Milestone 4:** Release 1 Ingestion, Processing (`PDF`/`DOCX`/`TXT`/`MD`/`HTML`), Pluggable Embeddings, Qdrant Dense Retrieval with ACL pre-filters + PostgreSQL hydration revalidation, Redis Streams + Outbox worker runtime, S3 purge cascade, and typed Python SDK (`groundline_sdk`).
 - **Next:**
-  - **Release 2 (Milestone 5):** Sparse BM25 retrieval, Hybrid search + Reciprocal Rank Fusion (`RRF`), Reranking (`RerankerPort`), and retrieval diagnostics.
+  - **Release 2 (Milestone 5):** Sparse BM25 retrieval, Hybrid search + Reciprocal Rank Fusion (`RRF`), Reranking (`RerankerPort`), and the diagnostics list view with per-stage fusion scores.
   - **Release 2 (Milestone 6):** Grounded generation, `CitationVerifier`, and the evaluation framework.
 
 ---
