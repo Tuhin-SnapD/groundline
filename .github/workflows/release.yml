@@ -1,0 +1,89 @@
+name: release
+
+# Publishing the SDK is a tag and nothing else: `sdk-vX.Y.Z` publishes `groundline-sdk` at X.Y.Z.
+# There is no token anywhere — PyPI trusted publishing hands the job a short-lived credential over
+# OIDC. The contract tests are the gate: if they fail, nothing is published.
+on:
+  push:
+    tags:
+    - "sdk-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the tag against the SDK manifest
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Check the tag against packages/sdk-python/pyproject.toml
+      id: check
+      run: |
+        set -euo pipefail
+        TAG="${GITHUB_REF_NAME}"
+        if ! printf '%s' "$TAG" | grep -Eq '^sdk-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          echo "::error::tag ${TAG} is not of the form sdk-vMAJOR.MINOR.PATCH"
+          exit 1
+        fi
+        VERSION="${TAG#sdk-v}"
+        MANIFEST="packages/sdk-python/pyproject.toml"
+        MANIFEST_VERSION=$(awk '/^\[project\]/{p=1;next} /^\[/{p=0} p && /^version[[:space:]]*=/{gsub(/[" ]/,"",$3); print $3; exit}' "$MANIFEST")
+        echo "tag=${TAG} version=${VERSION} manifest=${MANIFEST_VERSION}"
+        if [ "$VERSION" != "$MANIFEST_VERSION" ]; then
+          echo "::error::tag says ${VERSION} but ${MANIFEST} says ${MANIFEST_VERSION}; refusing to publish something mislabelled"
+          exit 1
+        fi
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Contract tests (Python ${{ matrix.python-version }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install the SDK with its dev dependencies
+      working-directory: packages/sdk-python
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -e ".[dev]"
+    - name: Run the contract tests
+      run: python -m pytest tests/contract -q
+
+  publish:
+    name: Build and publish to PyPI
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/groundline-sdk
+    permissions:
+      id-token: write # required for trusted publishing
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Build the sdist and wheel
+      working-directory: packages/sdk-python
+      run: |
+        python -m pip install --upgrade pip build
+        python -m build
+    - name: Check the built wheel imports and exposes the client
+      working-directory: packages/sdk-python
+      run: |
+        python -m pip install dist/*.whl
+        python -c "from groundline_sdk import GroundlineClient, AsyncGroundlineClient; print('import ok')"
+    - name: Publish to PyPI
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        packages-dir: packages/sdk-python/dist
