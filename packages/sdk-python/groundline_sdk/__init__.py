@@ -1,5 +1,29 @@
-"""Typed Python SDK client for Groundline."""
+"""Standalone typed Python SDK client package for Groundline."""
 
-from groundline_sdk.client import AsyncGroundlineClient, GroundlineClient, HealthStatus
+from groundline_sdk.client import (
+    AsyncGroundlineClient,
+    CollectionRecord,
+    DocumentRecord,
+    GroundlineClient,
+    HealthStatus,
+    IndexConfigRecord,
+    IngestionAccepted,
+    IngestionJobRecord,
+    RetrievalDiagnostics,
+    RetrievalResponse,
+    RetrievedPassage,
+)
 
-__all__ = ["AsyncGroundlineClient", "GroundlineClient", "HealthStatus"]
+__all__ = [
+    "AsyncGroundlineClient",
+    "CollectionRecord",
+    "DocumentRecord",
+    "GroundlineClient",
+    "HealthStatus",
+    "IndexConfigRecord",
+    "IngestionAccepted",
+    "IngestionJobRecord",
+    "RetrievalDiagnostics",
+    "RetrievalResponse",
+    "RetrievedPassage",
+]

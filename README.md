@@ -99,8 +99,9 @@ Every component traces back to approved engineering artifacts under [`docs/`](do
   - **Milestone 1:** Approved PRD, System Architecture, Security, ERD, API, Component specs, and `ADR-001`–`ADR-011`.
   - **Milestone 2:** Repository bootstrap, Docker Compose multi-profile infrastructure, Alembic/RLS migration baseline, Qdrant & S3 init scripts, strict CI gates, and the **Knowledge Intelligence Console UI** (`apps/dashboard`).
   - **Milestone 3:** Release 1 Core Auth (`glk_*` API keys + OIDC JWT), Multi-Tenancy, RBAC (`6` baseline roles + `CollectionGate AND DocumentGate` evaluator), append-only `audit_events`, `/api/v1/{tenants,api-keys,audit-events}`, and PostgreSQL `FORCE ROW LEVEL SECURITY`.
+  - **Milestone 4:** Release 1 Ingestion, Processing (`PDF`/`DOCX`/`TXT`/`MD`/`HTML`), Pluggable Embeddings, Qdrant Dense Retrieval with ACL pre-filters + PostgreSQL hydration revalidation, Redis Streams + Outbox worker runtime, S3 purge cascade, and typed Python SDK (`groundline_sdk`).
 - **Next:**
-  - **Milestone 4:** End-to-end Ingestion, Processing, Embedding, and Dense Retrieval vertical slice.
+  - **Release 2 (Milestone 5):** Sparse BM25 retrieval, Hybrid search + Reciprocal Rank Fusion (`RRF`), Reranking (`RerankerPort`), and retrieval diagnostics.
 
 ---
 

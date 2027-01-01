@@ -15,6 +15,8 @@ from groundline_core import (
     Settings,
     UnitOfWorkPort,
 )
+from groundline_ingestion import IngestionService
+from groundline_retrieval import CollectionService, RetrievalService
 
 
 def get_settings_dep(request: Request) -> Settings:
@@ -40,6 +42,21 @@ def get_auth_resolver(request: Request) -> AuthResolverPort:
 def get_rbac(request: Request) -> RBACAuthorizer:
     """Return RBACAuthorizer from FastAPI app state."""
     return request.app.state.rbac  # type: ignore[no-any-return]
+
+
+def get_collection_service(request: Request) -> CollectionService:
+    """Return CollectionService from FastAPI app state."""
+    return request.app.state.collection_service  # type: ignore[no-any-return]
+
+
+def get_ingestion_service(request: Request) -> IngestionService:
+    """Return IngestionService from FastAPI app state."""
+    return request.app.state.ingestion_service  # type: ignore[no-any-return]
+
+
+def get_retrieval_service(request: Request) -> RetrievalService:
+    """Return RetrievalService from FastAPI app state."""
+    return request.app.state.retrieval_service  # type: ignore[no-any-return]
 
 
 async def get_auth_context(

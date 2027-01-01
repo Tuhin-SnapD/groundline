@@ -35,8 +35,10 @@ class Settings(BaseSettings):
     qdrant_default_collection: str = "chunks_1536_cosine"
     qdrant_vector_dimensions: int = 1536
 
-    # Redis
+    # Redis & Worker Streams
     redis_url: str = "redis://localhost:6379/0"
+    worker_claim_idle_ms: int = 60_000
+    worker_max_attempts: int = 5
 
     # Object storage (S3 / RustFS / MinIO-compatible)
     s3_endpoint_url: str = "http://localhost:9000"
@@ -45,6 +47,17 @@ class Settings(BaseSettings):
     s3_access_key_id: str = ""
     s3_secret_access_key: str = ""
     s3_use_ssl: bool = False
+
+    # Ingestion & Upload Guardrails
+    max_upload_bytes: int = 50 * 1024 * 1024
+    max_docx_uncompressed_bytes: int = 100 * 1024 * 1024
+    max_pdf_pages: int = 2000
+
+    # Embedding provider configuration
+    embedding_provider: str = "deterministic"
+    embedding_api_base: str | None = None
+    embedding_api_key: str | None = None
+    embedding_default_model: str = "deterministic-1536"
 
     # OpenTelemetry
     otel_service_name: str = "groundline-api"

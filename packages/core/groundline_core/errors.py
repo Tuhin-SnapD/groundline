@@ -62,6 +62,12 @@ class ConflictError(GroundlineError):
     title = "Conflict"
 
 
+class IdempotencyConflictError(ConflictError):
+    """Raised when an Idempotency-Key is reused with a mismatched request payload."""
+
+    error_code = "IDEMPOTENCY_CONFLICT"
+
+
 class ConfigurationError(GroundlineError):
     """Raised on invalid runtime or index/provider configuration."""
 
@@ -70,12 +76,34 @@ class ConfigurationError(GroundlineError):
     title = "Bad Request"
 
 
+class DimensionMismatchError(ConfigurationError):
+    """Raised when returned vector dimensions do not match IndexConfiguration."""
+
+    error_code = "DIMENSION_MISMATCH"
+
+
 class ValidationError(GroundlineError):
     """Raised on malformed API or domain input."""
 
     status_code = 400
     error_code = "VALIDATION_ERROR"
     title = "Bad Request"
+
+
+class PayloadTooLargeError(GroundlineError):
+    """Raised when an uploaded file exceeds tenant or platform byte limits."""
+
+    status_code = 413
+    error_code = "PAYLOAD_TOO_LARGE"
+    title = "Payload Too Large"
+
+
+class UnsupportedMediaTypeError(GroundlineError):
+    """Raised when an uploaded file's MIME type or magic bytes fail validation."""
+
+    status_code = 415
+    error_code = "UNSUPPORTED_MEDIA_TYPE"
+    title = "Unsupported Media Type"
 
 
 class RateLimitError(GroundlineError):
@@ -92,3 +120,9 @@ class DependencyUnavailableError(GroundlineError):
     status_code = 503
     error_code = "SERVICE_UNAVAILABLE"
     title = "Service Unavailable"
+
+
+class VectorStoreUnavailableError(DependencyUnavailableError):
+    """Raised when Qdrant or sparse index storage cannot be reached."""
+
+    error_code = "VECTOR_STORE_UNAVAILABLE"

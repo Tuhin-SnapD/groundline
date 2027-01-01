@@ -3,7 +3,11 @@ name = "groundline-processing"
 version = "0.1.0"
 description = "Groundline document parsing, normalization, chunking, and sparse tokenization"
 requires-python = ">=3.12,<3.13"
-dependencies = ["groundline-core"]
+dependencies = [
+    "groundline-core",
+    "markdown-it-py>=3.0.0,<5.0.0",
+    "pypdf>=5.0.0,<6.0.0",
+]
 
 [build-system]
 requires = ["hatchling"]
