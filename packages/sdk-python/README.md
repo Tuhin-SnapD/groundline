@@ -58,8 +58,11 @@ An `AsyncGroundlineClient` with the same methods is available for asyncio code.
 
 Every response is a pydantic model (`CollectionRecord`, `DocumentRecord`, `IngestionAccepted`,
 `IngestionJobRecord`, `RetrievalResponse`, and so on), so you get validation and type hints instead
-of raw dictionaries. Errors surface as `httpx.HTTPStatusError` from `raise_for_status()`, with the
-server's JSON body intact.
+of raw dictionaries. HTTP 4xx/5xx responses raise `GroundlineAPIError`, a subclass of
+`httpx.HTTPStatusError` with `status_code`, `error_code`, `title`, `detail`, `request_id`,
+`trace_id`, and the parsed JSON object in `problem`. Missing or non-string metadata fields
+are `None`; non-JSON error bodies also leave `problem` as `None`. The original
+`httpx.HTTPStatusError` is chained as the cause, and its request and response are preserved.
 
 ## What is covered
 
