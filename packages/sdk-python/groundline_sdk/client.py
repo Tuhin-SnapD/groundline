@@ -124,6 +124,38 @@ class RetrievalResponse(BaseModel):
     diagnostics: RetrievalDiagnostics
 
 
+class GroundlineAPIError(httpx.HTTPStatusError):
+    """An HTTP error with the API's problem details, when available."""
+
+    def __init__(self, error: httpx.HTTPStatusError, problem: dict[str, Any] | None) -> None:
+        super().__init__(str(error), request=error.request, response=error.response)
+        self.status_code: int = error.response.status_code
+        self.problem: dict[str, Any] | None = problem
+        self.error_code: str | None = self._field("error_code")
+        self.title: str | None = self._field("title")
+        self.detail: str | None = self._field("detail")
+        self.request_id: str | None = self._field("request_id")
+        self.trace_id: str | None = self._field("trace_id")
+
+    def _field(self, name: str) -> str | None:
+        value = self.problem.get(name) if self.problem is not None else None
+        return value if isinstance(value, str) else None
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        if not response.is_error:
+            raise
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        problem = body if isinstance(body, dict) else None
+        raise GroundlineAPIError(exc, problem) from exc
+
+
 def _build_auth_headers(
     *,
     api_key: str | None,
@@ -160,13 +192,13 @@ class GroundlineClient:
     def health_live(self) -> HealthStatus:
         """Check API liveness."""
         response = self._client.get("/health/live")
-        response.raise_for_status()
+        _raise_for_status(response)
         return HealthStatus.model_validate(response.json())
 
     def health_ready(self) -> HealthStatus:
         """Check API and backing-service readiness."""
         response = self._client.get("/health/ready")
-        response.raise_for_status()
+        _raise_for_status(response)
         return HealthStatus.model_validate(response.json())
 
     def create_index_configuration(
@@ -195,7 +227,7 @@ class GroundlineClient:
                 "vector_namespace": vector_namespace,
             },
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return IndexConfigRecord.model_validate(response.json())
 
     def create_collection(
@@ -218,7 +250,7 @@ class GroundlineClient:
                 "description": description,
             },
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return CollectionRecord.model_validate(response.json())
 
     def ingest_document(
@@ -254,19 +286,19 @@ class GroundlineClient:
             data=data,
             headers=headers,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return IngestionAccepted.model_validate(response.json())
 
     def get_ingestion_job(self, job_id: UUID | str) -> IngestionJobRecord:
         """Poll asynchronous ingestion job status."""
         response = self._client.get(f"/api/v1/ingestion-jobs/{job_id}")
-        response.raise_for_status()
+        _raise_for_status(response)
         return IngestionJobRecord.model_validate(response.json())
 
     def get_document(self, document_id: UUID | str) -> DocumentRecord:
         """Fetch Document metadata and ACL state."""
         response = self._client.get(f"/api/v1/documents/{document_id}")
-        response.raise_for_status()
+        _raise_for_status(response)
         return DocumentRecord.model_validate(response.json())
 
     def update_document_permissions(
@@ -286,13 +318,13 @@ class GroundlineClient:
                 "acl_principals": acl_principals,
             },
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return DocumentRecord.model_validate(response.json())
 
     def delete_document(self, document_id: UUID | str) -> dict[str, Any]:
         """Trigger synchronous hide and asynchronous purge for a document."""
         response = self._client.delete(f"/api/v1/documents/{document_id}")
-        response.raise_for_status()
+        _raise_for_status(response)
         result: dict[str, Any] = response.json()
         return result
 
@@ -312,7 +344,7 @@ class GroundlineClient:
         if metadata_filters is not None:
             payload["filters"] = {"metadata": metadata_filters}
         response = self._client.post("/api/v1/retrieve", json=payload)
-        response.raise_for_status()
+        _raise_for_status(response)
         return RetrievalResponse.model_validate(response.json())
 
     def close(self) -> None:
@@ -342,13 +374,13 @@ class AsyncGroundlineClient:
     async def health_live(self) -> HealthStatus:
         """Check API liveness."""
         response = await self._client.get("/health/live")
-        response.raise_for_status()
+        _raise_for_status(response)
         return HealthStatus.model_validate(response.json())
 
     async def health_ready(self) -> HealthStatus:
         """Check API and backing-service readiness."""
         response = await self._client.get("/health/ready")
-        response.raise_for_status()
+        _raise_for_status(response)
         return HealthStatus.model_validate(response.json())
 
     async def create_index_configuration(
@@ -377,7 +409,7 @@ class AsyncGroundlineClient:
                 "vector_namespace": vector_namespace,
             },
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return IndexConfigRecord.model_validate(response.json())
 
     async def create_collection(
@@ -400,7 +432,7 @@ class AsyncGroundlineClient:
                 "description": description,
             },
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return CollectionRecord.model_validate(response.json())
 
     async def ingest_document(
@@ -436,13 +468,13 @@ class AsyncGroundlineClient:
             data=data,
             headers=headers,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return IngestionAccepted.model_validate(response.json())
 
     async def get_ingestion_job(self, job_id: UUID | str) -> IngestionJobRecord:
         """Poll asynchronous ingestion job status."""
         response = await self._client.get(f"/api/v1/ingestion-jobs/{job_id}")
-        response.raise_for_status()
+        _raise_for_status(response)
         return IngestionJobRecord.model_validate(response.json())
 
     async def retrieve(
@@ -461,7 +493,7 @@ class AsyncGroundlineClient:
         if metadata_filters is not None:
             payload["filters"] = {"metadata": metadata_filters}
         response = await self._client.post("/api/v1/retrieve", json=payload)
-        response.raise_for_status()
+        _raise_for_status(response)
         return RetrievalResponse.model_validate(response.json())
 
     async def aclose(self) -> None:

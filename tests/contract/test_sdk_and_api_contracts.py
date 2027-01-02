@@ -1,11 +1,12 @@
 """Contract tests for Python SDK health, ingestion, and retrieval against RAG-API-001 schemas."""
 
+from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
 
-from groundline_sdk import AsyncGroundlineClient, GroundlineClient
+from groundline_sdk import AsyncGroundlineClient, GroundlineAPIError, GroundlineClient
 
 
 @pytest.mark.contract
@@ -161,3 +162,142 @@ async def test_async_sdk_health_contract() -> None:
         assert ready.status == "ready"
     finally:
         await sdk.aclose()
+
+
+# All public HTTP methods must use the shared error handling, including DELETE
+# and the methods that exist only on the synchronous client.
+_COMMON_METHODS = [
+    ("health_live", (), {}),
+    ("health_ready", (), {}),
+    ("create_index_configuration", (), {"name": "default"}),
+    ("create_collection", (), {"name": "docs", "active_index_config_id": "index"}),
+    ("ingest_document", ("collection",), {"filename": "doc.txt", "content": b"doc"}),
+    ("get_ingestion_job", ("job",), {}),
+    ("retrieve", ("query",), {}),
+]
+_SYNC_ONLY_METHODS = [
+    ("get_document", ("doc",), {}),
+    (
+        "update_document_permissions",
+        ("doc",),
+        {"visibility": "tenant", "inherit_collection_acl": True, "acl_principals": []},
+    ),
+    ("delete_document", ("doc",), {}),
+]
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    ("client_type", "method", "args", "kwargs"),
+    [("sync", *call) for call in _COMMON_METHODS + _SYNC_ONLY_METHODS]
+    + [("async", *call) for call in _COMMON_METHODS],
+)
+@pytest.mark.parametrize(
+    ("status_code", "error_code"),
+    [(401, "AUTH_EXPIRED"), (409, "CONFLICT"), (500, None)],
+)
+async def test_sdk_error_contract(
+    client_type: str,
+    method: str,
+    args: tuple[str, ...],
+    kwargs: dict[str, Any],
+    status_code: int,
+    error_code: str | None,
+) -> None:
+    problem = (
+        {
+            "type": f"https://groundline.dev/errors/{error_code.lower()}",
+            "title": "Request failed",
+            "status": status_code,
+            "detail": "Synthetic problem detail",
+            "instance": "/example",
+            "error_code": error_code,
+            "request_id": "request-123",
+            "trace_id": "a" * 32,
+        }
+        if error_code is not None
+        else None
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if problem is not None:
+            return httpx.Response(
+                status_code,
+                json=problem,
+                headers={"Content-Type": "application/problem+json; charset=utf-8"},
+            )
+        return httpx.Response(status_code, text="Upstream service error")
+
+    transport = httpx.MockTransport(handler)
+    sdk: GroundlineClient | AsyncGroundlineClient
+    if client_type == "sync":
+        sdk = GroundlineClient("http://groundline.test")
+        sdk._client.close()
+        sdk._client = httpx.Client(base_url="http://groundline.test", transport=transport)
+    else:
+        sdk = AsyncGroundlineClient("http://groundline.test")
+        await sdk._client.aclose()
+        sdk._client = httpx.AsyncClient(base_url="http://groundline.test", transport=transport)
+    try:
+        with pytest.raises(GroundlineAPIError) as caught:
+            call = getattr(sdk, method)
+            if isinstance(sdk, AsyncGroundlineClient):
+                await call(*args, **kwargs)
+            else:
+                call(*args, **kwargs)
+        error = caught.value
+        assert error.status_code == status_code
+        assert error.problem == problem
+        assert error.error_code == error_code
+        assert error.title == (problem["title"] if problem else None)
+        assert error.detail == (problem["detail"] if problem else None)
+        assert error.request_id == (problem["request_id"] if problem else None)
+        assert error.trace_id == (problem["trace_id"] if problem else None)
+        cause = error.__cause__
+        assert isinstance(cause, httpx.HTTPStatusError)
+        assert error.request is cause.request
+        assert error.response is cause.response
+        assert error.response.status_code == status_code
+        if problem is None:
+            assert error.response.text == "Upstream service error"
+    finally:
+        if isinstance(sdk, AsyncGroundlineClient):
+            await sdk.aclose()
+        else:
+            sdk.close()
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b"{invalid", None),
+        (b"[]", None),
+        (b"null", None),
+        (b"\xff", None),
+        (b'{"request_id": 1, "trace_id": null}', {"request_id": 1, "trace_id": None}),
+    ],
+)
+def test_sdk_error_incomplete_problem(content: bytes, expected: dict[str, Any] | None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500, content=content, headers={"Content-Type": "application/problem+json"}
+        )
+
+    sdk = GroundlineClient("http://groundline.test")
+    sdk._client.close()
+    sdk._client = httpx.Client(
+        base_url="http://groundline.test", transport=httpx.MockTransport(handler)
+    )
+    try:
+        with pytest.raises(GroundlineAPIError) as caught:
+            sdk.health_live()
+        error = caught.value
+        assert error.status_code == 500
+        assert error.problem == expected
+        assert error.error_code is None
+        assert error.request_id is None
+        assert error.trace_id is None
+        assert isinstance(error.__cause__, httpx.HTTPStatusError)
+    finally:
+        sdk.close()
